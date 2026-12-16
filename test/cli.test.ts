@@ -58,6 +58,22 @@ test('원고 없이 지원 양식을 조회하고 각 옵션은 공통 양식보
   assert.equal(existsSync(output), false)
 })
 
+test('--italic-journal은 한글 파일의 적용 건수를 알리고 표준 출력에는 평문만 남긴다', t => {
+  const input = fileURLToPath(new URL('../examples/paper.hwp', import.meta.url))
+  const check = spawnSync(process.execPath, [cli, input, '--style', 'ieee', '--italic-journal', '--check'],
+    { encoding: 'utf8' })
+  assert.equal(check.status, 0, check.stderr)
+  assert.match(check.stdout, /학술지명 기울임 2곳/)
+  const { run, bibliography } = fixture(t)
+  writeFileSync(bibliography, '@article{work,title={논문},journal={문서연구},year=2024}')
+  const plain = run('--stdout')
+  const styled = run('--stdout', '--italic-journal')
+  assert.equal(styled.status, 0)
+  assert.match(styled.stderr, /일반 텍스트/)
+  assert.match(styled.stdout, /문서연구/)
+  assert.equal(styled.stdout, plain.stdout)
+})
+
 test('지원하지 않는 본문이나 목록 양식은 출력 파일을 만들지 않는다', t => {
   const { run, output } = fixture(t)
   for (const flag of ['--style', '--citation-style', '--bibliography-style']) {

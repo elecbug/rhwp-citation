@@ -1,4 +1,5 @@
 import { HwpDocument } from '@rhwp/core'
+import type { BibliographyOptions } from './bibliography.ts'
 import type { StyleChoice } from './styles.ts'
 import { compileBody, type ReadBib } from './compiler.ts'
 import { charCount, hasCommand, positionLabel, type Position } from './markers.ts'
@@ -75,12 +76,17 @@ function apply(doc: HwpDocument, plan: ReturnType<typeof compileBody>) {
       doc.insertParagraph(section, paragraph + i)
       doc.insertText(section, paragraph + i, 0, references[i])
     }
+    // Apply styling last so newly inserted paragraphs cannot inherit it.
+    for (const { index, start, end } of plan.journalRanges) {
+      doc.applyCharFormat(section, paragraph + index, start, end, '{"italic":true}')
+    }
   } finally {
     doc.endBatch()
   }
 }
 
-function exportChecked(doc: HwpDocument, output: string[][], format: string) {
+function exportChecked(doc: HwpDocument, plan: ReturnType<typeof compileBody>, format: string) {
+  const { output, marker, journalRanges } = plan
   const exported = format === 'hwp' ? doc.exportHwpWithReport() : doc.exportHwpxWithReport()
   let bytes: Uint8Array
   try {
@@ -104,21 +110,30 @@ function exportChecked(doc: HwpDocument, output: string[][], format: string) {
         if (text !== actual[s][p]) throw new Error(`저장 후 ${s + 1}구역 ${p + 1}문단 본문이 달라졌습니다.`)
       }
     }
+    for (const { index, start, end } of journalRanges) {
+      const paragraph = marker.paragraph + index
+      for (const offset of [start, end - 1]) {
+        if (!JSON.parse(reopened.getCharPropertiesAt(marker.section, paragraph, offset)).italic) {
+          throw new Error(`저장 후 참고문헌 ${index + 1}번째 항목의 학술지명 기울임이 사라졌습니다.`)
+        }
+      }
+    }
     return bytes
   } finally {
     reopened.free()
   }
 }
 
-export function compileHwp(bytes: Uint8Array, readBib: ReadBib, style: StyleChoice = 'numeric') {
+export function compileHwp(bytes: Uint8Array, readBib: ReadBib, style: StyleChoice = 'numeric',
+  options?: BibliographyOptions) {
   const doc = new HwpDocument(bytes)
   try {
     const format = doc.getSourceFormat()
     if (format !== 'hwp' && format !== 'hwpx') throw new Error('HWP 또는 HWPX 원고를 선택하세요.')
     checkScope(doc)
-    const plan = compileBody(readBody(doc), readBib, style)
+    const plan = compileBody(readBody(doc), readBib, style, options)
     apply(doc, plan)
-    return { ...plan, format, bytes: exportChecked(doc, plan.output, format) }
+    return { ...plan, format, bytes: exportChecked(doc, plan, format) }
   } finally {
     doc.free()
   }

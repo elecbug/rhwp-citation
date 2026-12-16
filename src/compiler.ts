@@ -1,4 +1,4 @@
-import { formatCitations, parseBib, resolveCitations, type StyleChoice } from './bibliography.ts'
+import { formatCitations, parseBib, resolveCitations, type BibliographyOptions, type StyleChoice } from './bibliography.ts'
 import { charCount, scan } from './markers.ts'
 
 export type ReadBib = (path: string) => string
@@ -16,11 +16,11 @@ export function outputName(name: string) {
 }
 
 // The same plan drives the text preview, the HWP edits and the round-trip check.
-export function compileBody(body: string[][], readBib: ReadBib, style: StyleChoice) {
+export function compileBody(body: string[][], readBib: ReadBib, style: StyleChoice, options?: BibliographyOptions) {
   const { citations: commands, marker } = scan(body)
   const library = parseBib(readBib(marker.path))
   const citations = resolveCitations(commands, library)
-  const { replacements, references, unused } = formatCitations(citations, library, style)
+  const { replacements, references, journalRanges, unused } = formatCitations(citations, library, style, options)
   const edits = citations.map((citation, i) => ({ ...citation, replacement: replacements[i] }))
   const output = body.map(section => section.slice())
   for (const { section, paragraph, offset, source, replacement } of edits.toReversed()) {
@@ -29,7 +29,7 @@ export function compileBody(body: string[][], readBib: ReadBib, style: StyleChoi
       chars.slice(offset + charCount(source)).join('')
   }
   output[marker.section].splice(marker.paragraph, 1, ...references)
-  return { output, marker, edits, references, unused, library }
+  return { output, marker, edits, references, journalRanges, unused, library }
 }
 
 export function compileText(text: string, readBib: ReadBib, style: StyleChoice = 'numeric') {

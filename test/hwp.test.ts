@@ -71,6 +71,43 @@ for (const format of ['hwp', 'hwpx']) {
     }
   })
 
+  test(`${format} 같은 문자열이 제목에도 있을 때 학술지명에만 기울임을 저장한다`, () => {
+    const title = '한글𠀋학회'
+    const data = `@article{a,author={김연구},title={📕 ${title}},journal={${title}},volume=2,year=2024}
+      @book{b,author={이연구},title={${title}},year=2025}`
+    const doc = manuscript(['앞말 \\cite{a,b}', '참고문헌', marker, '부록'])
+    try {
+      const src = format === 'hwp' ? doc.exportHwp() : doc.exportHwpx()
+      const style = { citation: 'ieee', bibliography: 'apa' } as const
+      const plain = compileHwp(src, () => data, style)
+      const styled = compileHwp(src, () => data, style, { italicJournal: true })
+      const original = new HwpDocument(plain.bytes)
+      const result = new HwpDocument(styled.bytes)
+      try {
+        const [body] = readBody(result)
+        assert.deepEqual([body], readBody(original))
+        assert.equal(styled.journalRanges.length, 1)
+        assert.ok(body[2].lastIndexOf(title) > body[2].indexOf(title))
+        const start = Array.from(body[2].slice(0, body[2].lastIndexOf(title))).length
+        const end = start + Array.from(title).length
+        for (const [p, text] of body.entries()) {
+          for (const offset of Array.from(text).keys()) {
+            const before = JSON.parse(original.getCharPropertiesAt(0, p, offset))
+            const after = JSON.parse(result.getCharPropertiesAt(0, p, offset))
+            assert.equal(before.italic, false)
+            assert.equal(after.italic, p === 2 && offset >= start && offset < end)
+            assert.equal(after.bold, before.bold)
+          }
+        }
+      } finally {
+        original.free()
+        result.free()
+      }
+    } finally {
+      doc.free()
+    }
+  })
+
   test(`${format} 이모지, 혼합 서식, 표, 두 구역, 표지 다음 인용까지 보존한다`, () => {
     const doc = manuscript(['🪄한글 \\cite{b} 뒤쪽', '가운데', marker, '부록 \\cite{a}'])
     try {

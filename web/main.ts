@@ -13,6 +13,8 @@ const input = (id: string) => byId(id) as HTMLInputElement
 const preview = byId('preview')
 const citationStyle = byId('citationStyle') as HTMLSelectElement
 const bibliographyStyle = byId('bibliographyStyle') as HTMLSelectElement
+const italicJournal = input('italicJournal')
+const journalHint = byId('journalHint')
 for (const name of styleNames) {
   const { label, example } = styles[name]
   citationStyle.add(new Option(`${label}  ${example}`, name))
@@ -142,7 +144,10 @@ function renderPages() {
       try {
         count = Math.max(count, doc.pageCount())
         if (page < doc.pageCount()) {
-          const svg = doc.renderPageSvg(page)
+          // Chromium can rasterize rhwp's angled oblique text as upright in
+          // SVG images. Use the browser's italic face for those preview glyphs.
+          const svg = doc.renderPageSvg(page).replace(
+            /(<text\b[^>]*?) font-style="oblique [\d.]+deg"/g, '$1 font-style="italic"')
           const img = new Image()
           const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
           urls.push(url)
@@ -166,6 +171,8 @@ function renderPages() {
 
 function refresh() {
   const style = selectedStyles()
+  italicJournal.disabled = !!draft && /\.txt$/i.test(draft.name)
+  journalHint.textContent = italicJournal.disabled ? 'TXT는 서식 없음' : 'HWP·HWPX'
   page = 0
   save.disabled = true
   compiled = undefined
@@ -188,11 +195,14 @@ function refresh() {
       }
       const plan = /\.txt$/i.test(draft.name)
         ? compileText(utf8(draft.bytes, draft.name), readBib, style)
-        : compileHwp(draft.bytes, readBib, style)
+        : compileHwp(draft.bytes, readBib, style, { italicJournal: italicJournal.checked })
       if ('format' in plan && !draft.name.toLowerCase().endsWith('.' + plan.format)) {
         throw new Error('파일 형식과 확장자가 다릅니다.')
       }
       compiled = plan
+      if (italicJournal.checked && 'format' in plan) {
+        journalHint.textContent = `${plan.journalRanges.length}곳 적용`
+      }
       library = plan.library
       status.textContent = `${isDemo ? '예제 · ' : ''}인용 ${plan.edits.length}곳 · 참고문헌 ${plan.references.length}편`
       save.disabled = false
@@ -262,7 +272,7 @@ document.ondrop = event => {
   event.preventDefault()
   if (event.dataTransfer?.files.length) void open([...event.dataTransfer.files])
 }
-citationStyle.onchange = bibliographyStyle.onchange = refresh
+citationStyle.onchange = bibliographyStyle.onchange = italicJournal.onchange = refresh
 for (const button of document.querySelectorAll<HTMLButtonElement>('#views button')) {
   button.onclick = () => {
     for (const other of button.parentElement!.children) other.setAttribute('aria-pressed', String(other === button))

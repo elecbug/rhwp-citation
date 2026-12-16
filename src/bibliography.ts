@@ -2,10 +2,12 @@ import { plugins, type CSL } from '@citation-js/core'
 import '@citation-js/plugin-bibtex'
 import '@citation-js/plugin-csl'
 import * as bundled from '#csl-styles'
-import { positionLabel, validKey, type Citation } from './markers.ts'
+import { charCount, positionLabel, validKey, type Citation } from './markers.ts'
 import { selectStyles, styles, usesNumbering, type Style, type StyleChoice, type StylePair } from './styles.ts'
 
 export type { Style, StyleChoice, StylePair } from './styles.ts'
+export type BibliographyOptions = { italicJournal?: boolean }
+type JournalRange = { index: number, start: number, end: number }
 
 const csl = plugins.config.get('@csl')
 for (const [name, xml] of Object.entries(bundled)) csl.styles.add(name, xml)
@@ -79,12 +81,15 @@ type Cluster = {
   properties: { noteIndex: number }
 }
 
-// Limit our dependency on citeproc-js internals to the year-suffix bridge.
+// citeproc-js keeps disambiguation and the normalized fields in its registry.
 type Processor = {
   rebuildProcessorState(clusters: Cluster[], format: 'text'): [string, number, string][]
   updateItems(ids: string[], noSort: boolean): string[]
   makeBibliography(): [{ entry_ids: string[][] }, string[]]
-  registry: { registry: Record<string, { disambig: { year_suffix: string | false } }> }
+  registry: {
+    registry: Record<string, { disambig: { year_suffix: string | false } }>
+    refhash: Record<string, CSL>
+  }
 }
 
 function processor(data: CSL[], style: Style): Processor {
@@ -116,7 +121,53 @@ function renderInline(engine: Processor, citations: Citation[], used: Map<string
   })
 }
 
-function renderList(inline: Processor, data: CSL[], pair: StylePair) {
+// Render a second copy with only the journal fields masked, after sorting and
+// disambiguation. This identifies the printed field even when the article title
+// repeats it, or CSL changes case, shortens a name or strips periods.
+function findJournalRanges(engine: Processor, order: string[], references: string[],
+  formatRow: (row: string, index: number) => string): JournalRange[] {
+  const { refhash } = engine.registry
+  const masked = { ...refhash }
+  let marker = '\uE000'
+  while (references.some(text => text.includes(marker))) marker += marker
+  const indices: number[] = []
+  for (const [index, id] of order.entries()) {
+    const item = refhash[id]
+    if (item.type !== 'article-journal') continue
+    const fields = ['container-title', 'container-title-short', 'journalAbbreviation'] as const
+    if (!fields.some(key => item[key])) continue
+    masked[id] = { ...item }
+    for (const key of fields) if (item[key]) masked[id][key] = marker
+    indices.push(index)
+  }
+  if (!indices.length) return []
+
+  const ranges: JournalRange[] = []
+  try {
+    engine.registry.refhash = masked
+    const [meta, rows] = engine.makeBibliography()
+    for (const index of indices) {
+      const text = references[index]
+      const probe = formatRow(rows[index], index)
+      if (probe === text) continue // The style omitted this field.
+      const [before, after, extra] = probe.split(marker)
+      // A title ending in a question mark or closing quote can absorb the
+      // separator that follows the placeholder in the second rendering.
+      const suffix = after && !text.endsWith(after) ? after.replace(/^[.,:;!?]/u, '') : after
+      if (meta.entry_ids[index]?.[0] !== order[index] || extra !== undefined || suffix === undefined ||
+          !text.startsWith(before) || !text.endsWith(suffix) || before.length + suffix.length >= text.length) {
+        throw new Error(`참고문헌 ${index + 1}번째 항목에서 학술지명 범위를 확인할 수 없습니다.`)
+      }
+      ranges.push({ index, start: charCount(before), end: charCount(text) - charCount(suffix) })
+    }
+  } finally {
+    // Citation.js reuses the processor across compilations in the browser.
+    engine.registry.refhash = refhash
+  }
+  return ranges
+}
+
+function renderList(inline: Processor, data: CSL[], pair: StylePair, options: BibliographyOptions) {
   const { citation, bibliography } = pair
   const body = styles[citation]
   const list = styles[bibliography]
@@ -142,7 +193,7 @@ function renderList(inline: Processor, data: CSL[], pair: StylePair) {
       ids.some((id, i) => !included.has(id) || (numbered && id !== order[i]))) {
     throw new Error('인용 목록과 참고문헌의 항목 또는 번호가 일치하지 않습니다.')
   }
-  return rows.map((row, i) => {
+  function formatRow(row: string, i: number) {
     const text = plainText(row)
     if (bibliography === 'numeric') {
       const prefix = `${i + 1}. `
@@ -154,10 +205,14 @@ function renderList(inline: Processor, data: CSL[], pair: StylePair) {
       return `${prefix} ${text}`
     }
     return text
-  })
+  }
+  const references = rows.map(formatRow)
+  const journalRanges = options.italicJournal ? findJournalRanges(engine, order, references, formatRow) : []
+  return { references, journalRanges }
 }
 
-export function formatCitations(citations: Citation[], library: Map<string, CSL>, choice: StyleChoice) {
+export function formatCitations(citations: Citation[], library: Map<string, CSL>, choice: StyleChoice,
+  options: BibliographyOptions = {}) {
   const pair = selectStyles(choice)
   const used = new Map<string, CSL>()
   for (const { keys } of citations) {
@@ -168,7 +223,7 @@ export function formatCitations(citations: Citation[], library: Map<string, CSL>
   const replacements = renderInline(inline, citations, used, pair.citation)
   return {
     replacements,
-    references: renderList(inline, data, pair),
+    ...renderList(inline, data, pair, options),
     unused: [...library.keys()].filter(key => !used.has(key)),
   }
 }
