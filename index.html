@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>rhwp citation · 인용 조판</title>
+    <link rel="stylesheet" href="/web/style.css">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231c5649'/%3E%3Cpath d='M12 7H7V25H12 M20 7H25V25H20' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  </head>
+  <body>
+    <header>
+      <h1><span class="brand">[1]</span> rhwp <em>citation</em></h1>
+      <span class="local">파일은 기기 안에서만 처리됩니다</span>
+      <button id="help">사용법</button>
+      <button id="save" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+        중간본 저장
+      </button>
+    </header>
+    <main>
+      <aside>
+        <section>
+          <div class="row"><h2>원고 파일</h2><button id="demo">예제 열기</button></div>
+          <button class="file" id="draft">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4"/></svg>
+            <span><small>기본 초고</small><strong id="draftName">초고 선택</strong></span>
+          </button>
+          <button class="file" id="bib">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M4 19a2 2 0 0 1 2-2h13 M9 3v14 M13 8h3"/></svg>
+            <span><small>BibTeX</small><strong id="bibName">.bib 선택</strong></span>
+          </button>
+          <input hidden type="file" id="draftInput" accept=".hwp,.hwpx,.txt,.bib" multiple>
+          <input hidden type="file" id="bibInput" accept=".bib">
+          <p>초고와 .bib을 함께 끌어다 놓아도 됩니다.</p>
+          <h2>인용 양식</h2>
+          <div class="switch" id="styles" role="group" aria-label="인용 양식">
+            <button data-style="numeric" aria-pressed="true">숫자형 [1]</button>
+            <button data-style="apa" aria-pressed="false">저자·연도 (APA)</button>
+          </div>
+        </section>
+        <section class="library">
+          <div class="row"><h2>문헌 <span id="count"></span></h2><small>클릭하면 인용 키 복사</small></div>
+          <input type="search" id="search" placeholder="제목, 저자, 키 검색" aria-label="문헌 검색">
+          <div id="entries"></div>
+        </section>
+      </aside>
+      <article>
+        <nav>
+          <div id="views" class="switch" role="group" aria-label="미리보기 방식">
+            <button data-view="source" aria-pressed="false">초고</button>
+            <button data-view="compiled" aria-pressed="true">중간본</button>
+            <button data-view="both" aria-pressed="false">나란히</button>
+            <button data-view="text" aria-pressed="false">텍스트</button>
+          </div>
+          <span id="status" role="status">예제 여는 중…</span>
+        </nav>
+        <div id="notice" role="alert" hidden></div>
+        <div id="preview" tabindex="0" aria-label="문서 미리보기"></div>
+        <footer>
+          <span id="filename"></span>
+          <div id="pages" hidden>
+            <button id="prev" aria-label="이전 쪽">‹</button><span id="page"></span><button id="next" aria-label="다음 쪽">›</button>
+          </div>
+        </footer>
+      </article>
+    </main>
+    <dialog>
+      <form method="dialog"><button aria-label="닫기">×</button></form>
+      <h2>초고에서 중간본까지</h2>
+      <p>본문에서 문헌을 인용할 자리에 .bib의 키를 적으세요. 문헌 목록에서 항목을 누르면 명령이 복사됩니다.</p>
+      <pre>선행 연구를 비교했다 \cite{김2024,lee2025}.
+특정 쪽을 인용한다 \cite[42]{김2024}.
+
+참고문헌
+\references{refs/paper.bib}</pre>
+      <p>목록을 넣을 문단에 <code>\references{경로.bib}</code>를 한 번 적으세요. 목록 제목은 직접 적습니다.</p>
+      <p>브라우저에서 초고와 해당 경로의 .bib을 선택하세요. 파일 이름을 확인하고 일반 본문의 인용을 바꿉니다. 원본은 그대로 두고 중간본을 새 파일로 저장합니다.</p>
+      <p>표·글상자·각주·머리말 안의 명령은 지원하지 않습니다. 제출 전 글꼴과 쪽 나눔을 확인하세요.</p>
+      <div class="links">
+        <a href="/examples/paper.hwp" download="paper.hwp">예제 HWP</a>
+        <a href="/examples/refs/paper.bib" download="paper.bib">예제 BibTeX</a>
+      </div>
+    </dialog>
+    <output id="toast" hidden></output>
+    <script type="module" src="/web/main.ts"></script>
+  </body>
+</html>

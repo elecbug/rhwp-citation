@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { fileReader } from '../src/node.ts'
+
+const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+const bib = '@book{work, title={Example}, author={Kim, Mina}, year=2024}'
+const draft = '원고 \\cite{work}.\n참고문헌\n\\references{refs/내 서지.bib}\n부록'
+
+function fixture(t: test.TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'rhwp-citation-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const manuscript = join(dir, '원고', 'paper.txt')
+  const bibliography = join(dir, '원고', 'refs', '내 서지.bib')
+  const output = join(dir, '원고', 'paper.compiled.txt')
+  mkdirSync(join(dir, '원고', 'refs'), { recursive: true })
+  writeFileSync(manuscript, draft)
+  writeFileSync(bibliography, bib)
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, manuscript, ...args], {
+    encoding: 'utf8', cwd: dir,
+  })
+  return { dir, manuscript, bibliography, output, run }
+}
+
+test('실행 폴더와 다른 초고 폴더에서 .bib을 찾아 변경된 문헌을 반영한다', t => {
+  const { run, output, bibliography, manuscript } = fixture(t)
+  assert.equal(run('--check').status, 0)
+  assert.equal(existsSync(output), false)
+  assert.match(run('--stdout', '--style', 'apa').stdout, /원고 \(Kim, 2024\)/)
+  assert.equal(existsSync(output), false)
+  assert.equal(run().status, 0)
+  assert.equal(readFileSync(output, 'utf8'), '원고 [1].\n참고문헌\n[1] Kim M. Example. 2024.\n부록')
+  writeFileSync(bibliography, bib.replace('Example', 'Revised'))
+  assert.notEqual(run().status, 0)
+  assert.equal(run('-f').status, 0)
+  assert.match(readFileSync(output, 'utf8'), /Revised/)
+  assert.notEqual(run('-f', '-o', manuscript).status, 0)
+  assert.equal(readFileSync(manuscript, 'utf8'), draft)
+})
+
+test('오류가 있는 초고는 기존 중간본과 서지를 훼손하지 않는다', t => {
+  const { run, output, bibliography, manuscript } = fixture(t)
+  writeFileSync(output, '기존 중간본')
+  writeFileSync(manuscript, draft.replace('work', '누락'))
+  assert.match(run('--force').stderr, /없는 키.*누락/)
+  assert.equal(readFileSync(output, 'utf8'), '기존 중간본')
+  assert.equal(readFileSync(bibliography, 'utf8'), bib)
+})
+
+test('본문이 외부 경로나 심볼릭 링크를 지정해도 외부 .bib은 명시적으로만 연다', t => {
+  const { dir, manuscript } = fixture(t)
+  const external = join(dir, 'external.bib')
+  writeFileSync(external, bib)
+  symlinkSync(external, join(dir, '원고', 'link.bib'))
+  const read = fileReader(manuscript)
+  assert.equal(read('refs\\내 서지.bib'), bib)
+  for (const path of ['../external.bib', 'link.bib', 'https://example.com/a.bib', external]) {
+    assert.throws(() => read(path), /--bib/)
+  }
+  assert.equal(fileReader(manuscript, external)('../external.bib'), bib)
+})

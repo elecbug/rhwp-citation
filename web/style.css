@@ -1,0 +1,106 @@
+:root {
+  font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
+  font-size: 14px;
+  color: #21312c;
+  --green: #195847;
+  --line: #dfe5e1;
+  --gray: #61716b;
+  --pale: #ecf3ef;
+  --panel: clamp(300px, 24vw, 370px);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, p, pre { margin: 0 }
+body { height: 100dvh; display: flex; flex-direction: column }
+button, input { font: inherit; color: inherit; border: 0; background: transparent }
+button { padding: 0; cursor: pointer; border-radius: 7px }
+button:hover { background: var(--pale); color: var(--green) }
+button:disabled { opacity: .45; cursor: default }
+:focus-visible { outline: 2px solid #368874; outline-offset: 2px }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linejoin: round; stroke-linecap: round }
+header, h1, .row, nav, footer, .file, #save, #pages, .links { display: flex; align-items: center }
+header { border-bottom: 1px solid var(--line); padding: 14px 24px; gap: 14px }
+h1 { font: 600 25px Georgia, serif; letter-spacing: -.8px; margin-right: auto }
+h1 em { font-weight: 400; margin-left: 6px }
+.brand { background: var(--green); color: white; padding: 6px 8px; font: 600 19px Georgia, serif; border-radius: 8px; margin-right: 11px }
+.local, #status { color: var(--gray); font-size: 13px }
+.local::before { content: ''; display: inline-block; width: 7px; height: 7px; background: #499575; border-radius: 50%; margin-right: 7px; vertical-align: 2px }
+#help { padding: 8px 12px }
+#save { background: var(--green); color: white; gap: 8px; padding: 10px 17px; font-weight: 600 }
+#save:hover { background: #0f4436 }
+main { flex: 1; display: grid; min-height: 0; grid-template-columns: var(--panel) minmax(0, 1fr) }
+aside { border-right: 1px solid var(--line); overflow-y: auto }
+section { padding: 23px }
+section + section { border-top: 1px solid var(--line) }
+h2 { font-size: 15px; letter-spacing: -.3px }
+.row, nav, footer { justify-content: space-between; gap: 12px }
+#demo, .links a { color: var(--green); font-weight: 600; font-size: 13px }
+.file { width: 100%; text-align: left; border: 1px solid var(--line); padding: 10px 12px; margin-top: 12px; gap: 12px; color: var(--green) }
+.file span { flex: 1; min-width: 0 }
+.file svg { width: 23px; height: 23px }
+.file strong, #filename { text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.file strong { display: block; font-weight: 500; color: #24312e; margin-top: 2px }
+.file::after { content: '›'; font: 22px Georgia, serif; color: var(--gray) }
+small, section p, #entries p, #filename { color: var(--gray); font-size: 12px }
+section p { margin: 10px 0 24px }
+.switch { display: flex; gap: 2px; background: #eff2f0; padding: 3px; border-radius: 9px }
+.switch button { padding: 7px 16px; color: var(--gray); font-size: 13px; white-space: nowrap }
+.switch button[aria-pressed="true"] { background: white; color: var(--green); box-shadow: 0 1px 3px #263a2b25; font-weight: 700 }
+#styles { margin-top: 12px }
+#styles button { flex: 1; padding-inline: 6px }
+#count { color: var(--green); margin-left: 3px }
+#search { width: 100%; background: #f5f7f6; padding: 10px 12px; border-radius: 7px; font-size: 13px; margin: 14px 0 5px }
+#entries button { display: block; width: 100%; padding: 14px 6px; text-align: left; line-height: 1.55; overflow-wrap: anywhere }
+#entries button + button { border-top: 1px solid var(--line) }
+#entries b { display: block; margin-bottom: 4px; color: var(--green); font: 600 13px ui-monospace, monospace }
+#entries small { display: block; margin-top: 3px }
+article { display: flex; min-height: 0; flex-direction: column; background: #edf0ee }
+nav, footer { background: #fff; padding: 12px 22px; border-bottom: 1px solid var(--line) }
+#notice { background: #fff6e6; color: #85460e; padding: 14px 24px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35%; overflow: auto }
+#preview { flex: 1; overflow: auto; display: flex; gap: 20px; align-items: flex-start; justify-content: center; padding: 26px }
+#preview figure { margin: 0; min-width: 0; flex: 1; max-width: 800px }
+#preview figcaption { font-size: 13px; margin: 0 0 10px; color: var(--gray) }
+#preview img, #preview pre { display: block; width: 100%; background: white; box-shadow: 0 2px 8px #12291d15; border: 1px solid #d9dfdb }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.9 ui-monospace, monospace }
+#preview pre { padding: clamp(20px, 4vw, 62px); font-family: "Noto Serif KR", "Noto Serif CJK KR", serif; font-size: 16px }
+footer { border-block: 1px solid var(--line) 0; padding-block: 6px; min-height: 42px }
+#pages { gap: 10px; font-size: 13px; white-space: nowrap }
+#pages button { width: 28px; font-size: 20px }
+dialog { border: 1px solid var(--line); width: min(92%, 550px); padding: 28px; border-radius: 12px; color: inherit }
+dialog::backdrop { background: #0c261c63 }
+dialog form { float: right }
+dialog button { width: 26px; font-size: 20px }
+dialog h2 { font-size: 20px }
+dialog p { line-height: 1.8; margin: 14px 0 }
+dialog pre { padding: 14px; background: var(--pale); border-radius: 7px }
+.links { gap: 16px }
+#toast { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); padding: 12px 20px; background: var(--green); color: white; border-radius: 8px }
+@media (max-width: 900px) {
+  .local { display: none }
+  nav { flex-wrap: wrap; gap: 6px }
+  #preview { padding: 16px }
+  #views button { padding: 7px 11px }
+}
+@media (max-width: 720px) {
+  body { height: auto }
+  header { padding: 11px 14px; gap: 4px }
+  h1 { font-size: 19px }
+  .brand { font-size: 14px; margin-right: 6px }
+  #save, #help { padding: 8px; font-size: 12px }
+  #save svg { display: none }
+  main { display: flex; flex-direction: column }
+  aside { display: contents }
+  section { padding: 15px }
+  section:first-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  section:first-child > :not(.file) { grid-column: 1 / -1 }
+  section p, .file, #styles { margin: 0 }
+  .file { padding: 6px; font-size: 12px; gap: 5px }
+  .file svg { width: 18px }
+  .library { order: 3 }
+  nav { justify-content: center; padding: 10px }
+  #preview { flex-direction: column; align-items: center; padding: 12px }
+  #preview figure { width: 100% }
+  #preview pre { font-size: 14px }
+  #status { flex-basis: 100%; text-align: center }
+  #notice { max-height: 180px }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "rhwp-citation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HWP·HWPX 원고와 BibTeX를 결합하는 학술 문서 인용 도구",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "cite": "node src/cli.ts",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@citation-js/core": "0.9.0",
+    "@citation-js/plugin-bibtex": "0.9.0",
+    "@citation-js/plugin-csl": "0.9.0",
+    "@napi-rs/canvas": "1.2.1",
+    "@rhwp/core": "0.9.2",
+    "fflate": "0.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
+  }
+}
