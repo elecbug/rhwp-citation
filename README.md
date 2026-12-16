@@ -1,6 +1,6 @@
 # rhwp-citation
 
-한컴 한글이나 [rhwp](https://github.com/edwardkim/rhwp)에서 작성한 초고의 인용 명령을 **편집 가능한 일반 텍스트**로 바꿉니다. 본문과 참고문헌을 한 번에 조판해 같은 형식의 새 파일에 저장합니다. 한글 플러그인이나 LaTeX 설치는 필요 없습니다.
+한컴 한글이나 [rhwp](https://github.com/edwardkim/rhwp)에서 작성한 초고의 인용 명령을 **편집 가능한 일반 텍스트**로 바꿉니다. 본문과 참고문헌을 한 번에 조판해 같은 형식의 새 파일에 저장합니다. 기본 제공 양식은 한글 플러그인이나 LaTeX 설치 없이 사용할 수 있습니다.
 
 ~~~text
 논문.hwp + refs/paper.bib → 논문.compiled.hwp
@@ -94,20 +94,71 @@ npm run --silent cite -- examples/paper.txt --style apa --citation-style chicago
 
 **서로 다른 양식을 조합할 때** 본문과 목록 중 하나라도 번호를 쓰면 처음 인용한 순서대로 목록을 만듭니다. 목록 자체에 번호가 없으면 본문에 맞춰 `[1]` 또는 `1.`을 붙입니다. 양쪽 모두 번호가 없으면 목록 양식의 정렬을 따릅니다. 저자·연도형 본문의 `2024a`, `2024b` 구분은 같은 문헌의 목록에도 반영합니다. 혼합 양식은 투고처의 개별 규정에 맞출 때 유용합니다. 투고처가 IEEE 전체를 요구하면 `--style ieee`를 쓰세요.
 
-### 학술지명 이탤릭
+### 양식에 맞는 글자 서식 적용하기
 
-`--italic-journal`을 추가하면 참고문헌의 **학술지 이름에만** 한글의 기울임 서식을 적용합니다. 기본값은 꺼짐이며, 모든 양식 조합에서 쓸 수 있습니다.
+`--fonting`은 기존 `--italic-journal`을 대체합니다. 기본은 꺼짐입니다. 켜면 **본문과 목록 각각의 양식이 지정한 구간**에 한글의 기울임, 굵게 등의 글자 속성을 기록합니다. 글꼴 이름과 크기는 초고의 설정을 따릅니다. TXT, `--stdout`, 웹의 **텍스트** 보기는 평문입니다.
 
 ~~~sh
-npm run cite -- examples/paper.hwp --style ieee --italic-journal -o paper.ieee-italic.hwp
-npm run cite -- examples/paper.hwpx --citation-style ieee --bibliography-style apa --italic-journal -o paper.ieee-apa-italic.hwpx
+npm run cite -- examples/academic.hwp --style ieee --fonting --compress-citations
+npm run cite -- examples/academic.hwpx --citation-style ieee --bibliography-style apa --fonting
 ~~~
 
-예제의 세 번째 문헌은 IEEE에서 다음처럼 보입니다.
+[예제 초고](examples/academic.txt)와 [서지 파일](examples/refs/academic.bib)은 학술지 논문, 학회 발표집, 책의 한 장, 단행본, 미출간 원고, 온라인 자료를 한 문서에 모았습니다. [HWP](examples/academic.hwp)와 [HWPX](examples/academic.hwpx)로 바로 시험할 수 있습니다.
 
-> [3] M. Lee and J. Park, “Citations in Korean manuscripts,” *Journal of Document Design*, vol. 3, no. 1, pp. 2–18, 2025.
+| 선택한 양식 | `--fonting`을 켰을 때 |
+| --- | --- |
+| IEEE | 학술지명 또는 약칭, 발표집·논문집의 `booktitle`, 단행본 제목을 기울입니다. 출판 상태는 양식에 따라 굵게 표시합니다. |
+| APA 7 | 학술지명과 권을 기울이고 호는 그대로 둡니다. 단행본이나 논문집 제목에도 서식을 적용합니다. |
+| MLA 9 | 같은 저자의 책을 구별할 때 본문에 들어간 책 제목도 기울입니다. |
+| 숫자형·Vancouver | 기본 양식에서 기울이지 않는 학술지명은 그대로 둡니다. `note` 안의 `\emph`처럼 서지에 명시한 강조는 적용합니다. |
 
-`@article`의 `journal` 또는 `journaltitle`을 사용합니다. 선택한 목록 양식이 `shortjournal`을 쓰면 실제로 출력한 약칭을 기울입니다. 논문 제목, 권·호, 단행본과 학회 발표집 제목에는 이 옵션이 서식을 추가하지 않습니다. TXT, `--stdout`과 웹의 **텍스트** 보기는 평문을 유지합니다.
+IEEE 예제의 학회 논문은 다음처럼 보입니다.
+
+> [2] J. Lee and Y. Park, “Shared bibliographies for small teams,” in *Proceedings of the Symposium on Document Design*, Seoul: Example Press, 2024, pp. 84–91. Best paper award.
+
+### 연속된 번호 묶기
+
+기본은 각 양식의 규칙입니다. `--compress-citations`는 [LaTeX cite 패키지의 숫자 정렬과 압축 방식](https://ctan.org/pkg/cite)을 따라 한 `\cite{...}` 안의 번호를 정렬하고 **연속된 3개 이상**을 범위로 표시합니다. `--no-compress-citations`는 모두 펼칩니다. 다음은 이미 1, 2, 3, 6번을 배정받은 자료를 한 번에 인용한 예입니다.
+
+| 본문 양식 | 양식 기본값 | `--compress-citations` | `--no-compress-citations` |
+| --- | --- | --- | --- |
+| `numeric` | `[1, 2, 3, 6]` | `[1–3, 6]` | `[1, 2, 3, 6]` |
+| `ieee` | `[1], [2], [3], [6]` | `[1]–[3], [6]` | `[1], [2], [3], [6]` |
+| `vancouver` | `(1–3,6)` | `(1–3,6)` | `(1,2,3,6)` |
+
+두 번호와 서로 다른 `\cite` 명령은 합치지 않습니다. `\cite[42-43]{book}`의 쪽 범위, 본문의 저자·연도 표기, 참고문헌 목록과 각 번호의 대응도 유지합니다. 본문이 저자형이면 압축 옵션은 적용되지 않습니다.
+
+### 빠진 서지 정보 보완하기
+
+기본 모드에서는 선택한 양식에 나오지 않은 **공개용 서지 정보**를 해당 문헌 끝에 덧붙입니다. 예를 들어 다음 항목을 IEEE로 컴파일하면 `Working paper. Version 2.`가 연도 다음에 붙고, `--fonting`을 켜면 *paper*가 기울어집니다.
+
+~~~bibtex
+@unpublished{draft,
+  author   = {Han, Sujin},
+  title    = {The language of references},
+  year     = {2026},
+  note     = {Working \emph{paper}},
+  addendum = {Version 2}
+}
+~~~
+
+- `note`, `addendum`, `howpublished`, `organization`, `school`, `institution`, 행사명·장소, 총서명·장·쪽, 출판 상태, 판본 버전과 논문 번호를 보완합니다.
+- `eprint`와 `archivePrefix`·`primaryClass`, DOI, URL, 열람일, ISBN, ISSN, PMID, PMCID도 확인합니다. 이미 인쇄된 값과 대조해 중복을 줄입니다. `@string`, `#` 연결과 `crossref`로 받은 정보도 처리합니다.
+- `note`는 공개됩니다. 개인 메모는 `annote` 등에 두세요. `annote`, `abstract`, `keywords`와 `file`은 자동으로 덧붙이지 않습니다. [BibTeXing의 필드 설명](https://mirrors.ibiblio.org/CTAN/biblio/bibtex/base/btxdoc.pdf#page=8)을 참고하세요.
+- 투고처가 정한 CSL 양식에서 생략한 항목을 보완하지 않으려면 `--strict-csl`을 지정합니다. 숫자형 본문이나 혼합 양식의 번호 규칙, `--fonting`과 압축 설정은 유지됩니다.
+
+### 설치된 BibTeX 양식으로 목록 만들기
+
+투고처가 특정 고전 BibTeX 양식을 지정했다면 CLI의 `--bst`를 사용하세요. 이 옵션을 쓸 때만 `PATH`에서 실행할 수 있는 `bibtex`와 해당 양식 파일이 필요합니다. [BibTeX](https://ctan.org/pkg/bibtex)가 만든 `.bbl`의 문헌 순서와 필드 선택을 사용합니다. 별도의 서지 보완은 하지 않습니다.
+
+~~~sh
+npm run cite -- examples/academic.hwp --style ieee --bst ieeetr --fonting --compress-citations -o example.ieeetr.hwp
+npm run cite -- examples/academic.hwpx --bst plain --fonting -o example.plain.hwpx
+~~~
+
+`plain`과 `abbrv`는 문헌을 정렬하고, `unsrt`와 `ieeetr`은 첫 인용 순서를 따릅니다. 본문 번호와 인용 쪽은 최종 목록에 맞춰 다시 연결합니다. 이 모드에서는 `numeric`, `ieee`, `vancouver` 본문만 선택할 수 있고 `--bibliography-style`, `--strict-csl`은 함께 쓰지 않습니다. `ieeetr`과 기본 `--style ieee`는 서로 다른 양식입니다.
+
+`\emph`, `\textit`, `\textbf`, `\underline`, `\textsuperscript`, `\textsubscript`, 일반적인 악센트와 `\url` 등은 편집 가능한 글자로 변환합니다. 임의의 TeX 매크로 실행, 사용자 정의 `.bst`, Biber·[biblatex](https://ctan.org/pkg/biblatex)의 전체 기능, LaTeX의 글꼴·줄바꿈 재현은 지원하지 않습니다.
 
 ### CLI
 
@@ -124,7 +175,11 @@ npm run --silent cite -- 원고.hwp --stdout
 | `-s`, `--style` | 본문과 참고문헌에 공통으로 적용할 양식. 기본값 `numeric` |
 | `--citation-style` | 본문 인용만 지정 |
 | `--bibliography-style` | 참고문헌 목록만 지정 |
-| `--italic-journal` | HWP·HWPX 참고문헌의 학술지명을 기울이고 적용한 항목 수 표시 |
+| `--fonting` | HWP·HWPX의 본문과 목록에 양식의 글자 서식을 적용하고 구간 수 표시 |
+| `--compress-citations` | 한 인용 안에서 연속된 번호 3개 이상을 범위로 묶기 |
+| `--no-compress-citations` | 번호를 개별 표시. 두 압축 옵션을 모두 생략하면 양식 기본값 사용 |
+| `--strict-csl` | `note` 등 양식이 출력하지 않은 필드의 자동 보완 끄기 |
+| `--bst` | 로컬 BibTeX의 `plain`, `unsrt`, `abbrv`, `ieeetr` 중 하나로 번호형 목록 작성 |
 | `--list-styles` | 원고 없이 지원 양식과 예시 확인 |
 | `--check` | 파일을 쓰지 않고 컴파일과 검증까지 수행 |
 | `--stdout` | 표와 각주를 제외한 일반 본문을 평문으로 출력 |
@@ -142,7 +197,9 @@ npm run dev
 
 터미널에 표시된 로컬 주소를 엽니다. 초고와 .bib을 함께 끌어다 놓거나 각각 선택하세요. 브라우저는 원고에 적힌 경로로 로컬 파일에 접근할 수 없으므로 **직접 선택한 .bib의 파일명**을 확인합니다. 문헌을 검색하고 클릭하면 `\cite{키}`가 복사됩니다. 초고와 중간본을 비교한 뒤 **중간본 저장**을 누르세요. 파일은 브라우저 안에서 처리합니다.
 
-**본문 인용**을 선택하면 **참고문헌**도 기본적으로 같은 양식을 따릅니다. 참고문헌에서 양식을 직접 고르면 이후에는 본문을 바꿔도 해당 목록 양식이 유지됩니다. **본문과 동일**을 선택하면 다시 연동됩니다. **학술지명 이탤릭**을 켜면 옆에 적용한 항목 수가 표시됩니다. **중간본**이나 **나란히** 보기에서 결과를 확인하세요.
+**본문 인용**을 선택하면 **참고문헌**도 기본적으로 같은 양식을 따릅니다. 참고문헌에서 양식을 직접 고르면 이후에는 본문을 바꿔도 해당 목록 양식이 유지됩니다. **본문과 동일**을 선택하면 다시 연동됩니다.
+
+**IEEE 예제**를 누르면 글자 서식과 번호 압축을 켠 예시가 열립니다. **번호 압축**, **글자 서식 (fonting)**, **누락된 서지 정보 보완**을 바꿔 **중간본**이나 **나란히** 보기에서 결과를 확인하세요. **기본 예제**는 숫자형과 초기 설정으로 돌아갑니다. `--bst`는 CLI에서만 지원합니다.
 
 ## 문법과 범위
 
@@ -157,7 +214,7 @@ npm run dev
 - 제목 변경, 동명 논문, 쉼표가 들어간 제목에는 고정 키를 권장합니다. 같은 문헌은 여러 번 인용해도 목록에 한 번만 들어갑니다. 인용하지 않은 항목은 제외됩니다.
 - 각 명령은 한 문단 안에 있어야 합니다. 자동 줄바꿈은 괜찮습니다. 실제 원화 기호 `₩`, `￦`로 시작해도 인식합니다. 역슬래시를 두 번 쓰면 명령을 원문 그대로 남깁니다.
 - 현재는 **일반 본문**만 조판합니다. 표·글상자·각주·미주·머리말·꼬리말·필드 안에 명령을 넣지 마세요. 누락된 키, 모호한 제목, 중복된 키, 잘못된 목록 표지, 감지된 미지원 영역의 명령 등은 저장 전에 오류로 알립니다.
-- 목록의 각 항목은 실제 한글 문단입니다. 목록 표지 문단에 내어쓰기와 줄 간격을 미리 지정하세요. 학술지명 기울임 외에 학회에서 요구하는 글자 장식과 국문 규칙은 최종 교정 단계에서 확인하세요.
+- 목록의 각 항목은 실제 한글 문단입니다. 목록 표지 문단에 내어쓰기와 줄 간격을 미리 지정하세요. 학회별 글꼴과 국문 표기 규칙은 최종 교정 단계에서 확인하세요.
 - [rhwp의 문서 엔진](https://github.com/edwardkim/rhwp/tree/v0.9.2)으로 열고 저장합니다. 내보내기 손실 보고를 확인하고 중간본을 다시 읽어 전체 일반 본문을 비교합니다. 원본의 모든 개체와 상용 한글에서의 쪽 배치까지 검증하는 절차는 아닙니다. 미리보기 이미지에는 초고 화면이 남을 수 있습니다.
 
 ## 개발
@@ -167,4 +224,8 @@ npm test
 npm run build
 ~~~
 
-`src/markers.ts`에서 명령을 읽고, `src/styles.ts`에서 선택한 두 양식을 확인합니다. `src/bibliography.ts`에서 [Citation.js](https://github.com/citation-js/citation-js)와 [citeproc-js](https://citeproc-js.readthedocs.io/en/latest/running.html)로 인용과 목록을 계산합니다. [CSL 양식의 출처와 라이선스](styles/README.md)를 확인할 수 있습니다. `src/compiler.ts`의 교체 계획을 `src/hwp.ts`가 한글 문서에 적용합니다. CLI와 브라우저가 이 코드를 공유합니다. 예제 파일은 `node examples/generate.ts`로 다시 만들 수 있습니다.
+`bibtex`와 네 가지 기본 `.bst` 파일이 설치된 환경에서는 `npm run test:bibtex`로 실제 BibTeX를 호출해 목록 순서, 쪽 인용과 한글 저장 결과를 추가 검증합니다.
+
+`src/markers.ts`에서 명령을 읽고 `src/bibtex.ts`에서 [Citation.js](https://github.com/citation-js/citation-js)로 서지를 해석합니다. `src/bibliography.ts`에서 [citeproc-js](https://citeproc-js.readthedocs.io/en/latest/running.html)로 본문과 목록을 계산합니다. [CSL 양식의 출처와 라이선스](styles/README.md)를 확인할 수 있습니다.
+
+`src/supplements.ts`가 누락된 정보를 보완하고 `src/fonting.ts`가 글자 서식 구간을 계산합니다. `src/compiler.ts`의 교체 계획을 `src/hwp.ts`가 한글 문서에 적용하고 저장 후 본문과 서식을 대조합니다. CLI와 브라우저가 이 코드를 공유합니다. `src/bibtex-cli.ts`는 로컬 BibTeX를 호출하는 CLI 전용 모듈입니다. 예제 파일은 `node examples/generate.ts`와 `node examples/generate.ts academic`으로 다시 만들 수 있습니다.

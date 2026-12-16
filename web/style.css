@@ -34,7 +34,8 @@ section { padding: 23px }
 section + section { border-top: 1px solid var(--line) }
 h2 { font-size: 15px; letter-spacing: -.3px }
 .row, nav, footer { justify-content: space-between; gap: 12px }
-#demo, .links a { color: var(--green); font-weight: 600; font-size: 13px }
+.demos button, .links a { color: var(--green); font-weight: 600; font-size: 13px }
+.links { flex-wrap: wrap }
 .file { width: 100%; text-align: left; border: 1px solid var(--line); padding: 10px 12px; margin-top: 12px; gap: 12px; color: var(--green) }
 .file span { flex: 1; min-width: 0 }
 .file svg { width: 23px; height: 23px }
@@ -65,10 +66,10 @@ section p { margin: 10px 0 24px }
   cursor: pointer;
 }
 #orderHint { grid-column: 1 / -1; line-height: 1.5 }
-#journalOption { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; cursor: pointer }
-#journalOption:has(input:disabled) { cursor: default; color: var(--gray) }
-#italicJournal { margin: 0; width: 16px; height: 16px; accent-color: var(--green); cursor: inherit }
-#journalHint { margin-left: auto }
+.styleOption { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; cursor: pointer }
+.styleOption:has(input:disabled), #styles select:disabled { cursor: default; color: var(--gray) }
+.styleOption input { margin: 0; width: 16px; height: 16px; accent-color: var(--green); cursor: inherit }
+.styleOption small { margin-left: auto }
 #count { color: var(--green); margin-left: 3px }
 #search { width: 100%; background: #f5f7f6; padding: 10px 12px; border-radius: 7px; font-size: 13px; margin: 14px 0 5px }
 #entries button { display: block; width: 100%; padding: 14px 6px; text-align: left; line-height: 1.55; overflow-wrap: anywhere }

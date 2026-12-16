@@ -1,0 +1,16 @@
+인용번호와 참고문헌의 글자 서식
+학술지 논문 · 학회 발표집 · 단행본 · 전자 자료
+
+1. 문헌 비교
+기존 논문부터 학회 발표와 단행본까지 네 자료를 검토했다 \cite{article,conference,chapter,book}.
+미출간 원고와 온라인 자료도 참고했다 \cite{preprint,online}.
+
+2. 인용번호의 범위
+세 편의 연속 인용과 한 편의 재인용을 함께 표시한다 \cite{article,conference,chapter,online}.
+단행본에서 인용한 부분은 두 쪽에 걸친다 \cite[42-43]{book}.
+
+참고문헌
+\references{refs/academic.bib}
+
+부록
+이 문서에 나오는 저자와 문헌은 조판 확인을 위한 가상 예시다.

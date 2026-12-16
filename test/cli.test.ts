@@ -58,20 +58,45 @@ test('원고 없이 지원 양식을 조회하고 각 옵션은 공통 양식보
   assert.equal(existsSync(output), false)
 })
 
-test('--italic-journal은 한글 파일의 적용 건수를 알리고 표준 출력에는 평문만 남긴다', t => {
+test('--fonting은 한글 파일의 적용 구간을 알리고 표준 출력에는 평문만 남긴다', t => {
   const input = fileURLToPath(new URL('../examples/paper.hwp', import.meta.url))
-  const check = spawnSync(process.execPath, [cli, input, '--style', 'ieee', '--italic-journal', '--check'],
+  const check = spawnSync(process.execPath, [cli, input, '--style', 'ieee', '--fonting', '--check'],
     { encoding: 'utf8' })
   assert.equal(check.status, 0, check.stderr)
-  assert.match(check.stdout, /학술지명 기울임 2곳/)
+  assert.match(check.stdout, /양식 글자 서식 3구간 적용/)
   const { run, bibliography } = fixture(t)
   writeFileSync(bibliography, '@article{work,title={논문},journal={문서연구},year=2024}')
   const plain = run('--stdout')
-  const styled = run('--stdout', '--italic-journal')
+  const styled = run('--stdout', '--fonting')
   assert.equal(styled.status, 0)
   assert.match(styled.stderr, /일반 텍스트/)
   assert.match(styled.stdout, /문서연구/)
   assert.equal(styled.stdout, plain.stdout)
+})
+
+test('CLI에서 서지 필드 보완 여부와 연속 번호 압축을 각각 고른다', t => {
+  const { run, manuscript, bibliography } = fixture(t)
+  writeFileSync(manuscript, draft.replace('{work}', '{a,b,c}'))
+  writeFileSync(bibliography, '@book{a,title={A},note={추가 정보}} @book{b,title={B}} @book{c,title={C}}')
+  const compact = run('--stdout', '--style', 'ieee', '--compress-citations')
+  assert.equal(compact.status, 0, compact.stderr)
+  assert.match(compact.stdout, /원고 \[1\]–\[3\]/)
+  assert.match(compact.stdout, /추가 정보/)
+  const expanded = run('--stdout', '--style', 'vancouver', '--no-compress-citations', '--strict-csl')
+  assert.equal(expanded.status, 0, expanded.stderr)
+  assert.match(expanded.stdout, /원고 \(1,2,3\)/)
+  assert.doesNotMatch(expanded.stdout, /추가 정보/)
+  assert.notEqual(run('--compress-citations', '--no-compress-citations').status, 0)
+})
+
+test('--bst는 로컬 기본 양식만 허용하고 양식 충돌을 먼저 알린다', t => {
+  const { run, output } = fixture(t)
+  assert.match(run('--bst', '../custom.bst').stderr, /plain, unsrt, abbrv, ieeetr/)
+  assert.match(run('--bst', 'unsrt', '--citation-style', 'mla').stderr, /번호형 본문/)
+  for (const args of [['--strict-csl'], ['--bibliography-style', 'apa']]) {
+    assert.match(run('--bst', 'ieeetr', ...args).stderr, /동시에 사용할 수 없습니다/)
+  }
+  assert.equal(existsSync(output), false)
 })
 
 test('지원하지 않는 본문이나 목록 양식은 출력 파일을 만들지 않는다', t => {

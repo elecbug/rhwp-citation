@@ -71,7 +71,7 @@ for (const format of ['hwp', 'hwpx']) {
     }
   })
 
-  test(`${format} 같은 문자열이 제목에도 있을 때 학술지명에만 기울임을 저장한다`, () => {
+  test(`${format} APA는 같은 문자열 중 학술지명·권과 책 제목을 기울이고 논문 제목은 보존한다`, () => {
     const title = '한글𠀋학회'
     const data = `@article{a,author={김연구},title={📕 ${title}},journal={${title}},volume=2,year=2024}
       @book{b,author={이연구},title={${title}},year=2025}`
@@ -80,27 +80,67 @@ for (const format of ['hwp', 'hwpx']) {
       const src = format === 'hwp' ? doc.exportHwp() : doc.exportHwpx()
       const style = { citation: 'ieee', bibliography: 'apa' } as const
       const plain = compileHwp(src, () => data, style)
-      const styled = compileHwp(src, () => data, style, { italicJournal: true })
+      const styled = compileHwp(src, () => data, style, { fonting: true })
       const original = new HwpDocument(plain.bytes)
       const result = new HwpDocument(styled.bytes)
       try {
         const [body] = readBody(result)
         assert.deepEqual([body], readBody(original))
-        assert.equal(styled.journalRanges.length, 1)
+        assert.equal(styled.fontRuns.length, 3)
         assert.ok(body[2].lastIndexOf(title) > body[2].indexOf(title))
         const start = Array.from(body[2].slice(0, body[2].lastIndexOf(title))).length
         const end = start + Array.from(title).length
+        const book = body[3].indexOf(title)
+        const volume = Array.from(body[2].slice(0, body[2].lastIndexOf('2'))).length
         for (const [p, text] of body.entries()) {
           for (const offset of Array.from(text).keys()) {
             const before = JSON.parse(original.getCharPropertiesAt(0, p, offset))
             const after = JSON.parse(result.getCharPropertiesAt(0, p, offset))
             assert.equal(before.italic, false)
-            assert.equal(after.italic, p === 2 && offset >= start && offset < end)
+            const expected = (p === 2 && ((offset >= start && offset < end) || offset === volume)) ||
+              (p === 3 && offset >= book && offset < book + Array.from(title).length)
+            assert.equal(after.italic, expected, `${p}문단 ${offset}글자`)
             assert.equal(after.bold, before.bold)
           }
         }
       } finally {
         original.free()
+        result.free()
+      }
+    } finally {
+      doc.free()
+    }
+  })
+
+  test(`${format} 한 문단의 여러 인용과 부록, note의 중첩 서식을 글자별로 확인한다`, () => {
+    const data = String.raw`@book{a,author={Lee, A},title={Book Alpha},year=2025,
+      note={\underline{revised \textbf{\emph{book}}} H\textsubscript{2}O x\textsuperscript{q}}}
+      @book{b,author={Lee, A},title={Book Beta},year=2024}`
+    const doc = manuscript(['①🪄 \\cite{a} and \\cite{b}', marker, '부록 \\cite{b}'])
+    try {
+      const src = format === 'hwp' ? doc.exportHwp() : doc.exportHwpx()
+      const plan = compileHwp(src, () => data, 'mla', { fonting: true })
+      const result = new HwpDocument(plan.bytes)
+      try {
+        const [body] = readBody(result)
+        assert.equal(body[0], '①🪄 (Lee, Book Alpha) and (Lee, Book Beta)')
+        assert.match(body[1], /revised book H2O xq\.$/)
+        assert.equal(body[3], '부록 (Lee, Book Beta)')
+        for (const [p, text] of body.entries()) {
+          const selected = { italic: '', bold: '', underline: '', superscript: '', subscript: '' }
+          for (const [i, ch] of Array.from(text).entries()) {
+            const props = JSON.parse(result.getCharPropertiesAt(0, p, i))
+            for (const key of Object.keys(selected) as (keyof typeof selected)[]) {
+              if (props[key]) selected[key] += ch
+            }
+          }
+          assert.deepEqual(selected, {
+            italic: ['Book AlphaBook Beta', 'Book Alphabook', 'Book Beta', 'Book Beta'][p],
+            bold: p === 1 ? 'book' : '', underline: p === 1 ? 'revised book' : '',
+            superscript: p === 1 ? 'q' : '', subscript: p === 1 ? '2' : '',
+          })
+        }
+      } finally {
         result.free()
       }
     } finally {

@@ -6,6 +6,7 @@ import { compileText, outputName, utf8 } from './compiler.ts'
 import { compileHwp } from './hwp.ts'
 import { fileReader, initRhwp } from './node.ts'
 import { parseStyle, styleNames, styles } from './styles.ts'
+import { classicBibtex } from './bibtex-cli.ts'
 
 const help = String.raw`사용법  npm run cite -- 원고.hwp [옵션]
 
@@ -17,7 +18,11 @@ HWP 5, HWPX, UTF-8 TXT를 지원합니다.
   -s, --style <양식>     본문과 목록에 같은 양식 적용 (기본 numeric)
       --citation-style <양식>       본문 인용 양식만 지정
       --bibliography-style <양식>   참고문헌 목록 양식만 지정
-      --italic-journal   참고문헌의 학술지명에 기울임 적용 (HWP·HWPX)
+      --fonting          선택한 양식의 본문·목록 글자 서식 적용 (HWP·HWPX)
+      --compress-citations     연속된 인용번호 3개 이상을 범위로 표시
+      --no-compress-citations  번호를 하나씩 표시 (기본은 양식 규칙)
+      --strict-csl       note 등 누락된 서지 정보 자동 보완 끄기
+      --bst <이름>       로컬 BibTeX로 숫자형 목록 작성 (plain, unsrt, abbrv, ieeetr)
       --list-styles      지원 양식과 예시 보기
       --bib <파일>       원고가 지정한 서지 파일 대신 사용할 로컬 .bib
       --check            컴파일 후 저장 없이 검증
@@ -27,7 +32,7 @@ HWP 5, HWPX, UTF-8 TXT를 지원합니다.
 
 양식  ${styleNames.join(', ')}
 예시  npm run cite -- 원고.hwp --style ieee
-      npm run cite -- 원고.hwpx --style ieee --italic-journal
+      npm run cite -- 원고.hwpx --style ieee --fonting --compress-citations
       npm run cite -- 원고.hwp --citation-style ieee --bibliography-style apa`
 
 function save(draft: string, output: string, bytes: Uint8Array, force: boolean) {
@@ -57,7 +62,11 @@ function main() {
       style: { type: 'string', short: 's', default: 'numeric' },
       'citation-style': { type: 'string' },
       'bibliography-style': { type: 'string' },
-      'italic-journal': { type: 'boolean' },
+      fonting: { type: 'boolean' },
+      'compress-citations': { type: 'boolean' },
+      'no-compress-citations': { type: 'boolean' },
+      'strict-csl': { type: 'boolean' },
+      bst: { type: 'string' },
       'list-styles': { type: 'boolean' },
       bib: { type: 'string' },
       force: { type: 'boolean', short: 'f' },
@@ -75,6 +84,12 @@ function main() {
   }
   if (positionals.length !== 1) throw new Error(help)
   const { stdout, check } = values
+  if (values.bst !== undefined && (values['strict-csl'] || values['bibliography-style'] !== undefined)) {
+    throw new Error('--bst는 --strict-csl 또는 --bibliography-style과 동시에 사용할 수 없습니다.')
+  }
+  if (values['compress-citations'] && values['no-compress-citations']) {
+    throw new Error('--compress-citations와 --no-compress-citations 중 하나만 지정하세요.')
+  }
   const preset = parseStyle(values.style)
   const style = {
     citation: parseStyle(values['citation-style'] ?? preset),
@@ -91,19 +106,28 @@ function main() {
 
   const input = readFileSync(draft)
   const readBib = fileReader(draft, values.bib)
-  const italicJournal = values['italic-journal']
-  if (italicJournal && (ext === '.txt' || stdout)) {
-    console.error('TXT와 --stdout은 일반 텍스트로 출력하므로 학술지명 기울임이 표시되지 않습니다.')
+  const options = {
+    fonting: values.fonting && ext !== '.txt' && !stdout,
+    compressCitations: values['no-compress-citations'] ? false : values['compress-citations'],
+    strictCsl: values['strict-csl'],
+    bibtex: values.bst !== undefined ? classicBibtex(values.bst) : undefined,
+  }
+  if (values.fonting && !options.fonting) {
+    console.error('TXT와 --stdout은 일반 텍스트로 출력하므로 글자 서식이 표시되지 않습니다.')
+  }
+  if (options.compressCitations !== undefined && styles[style.citation].kind !== 'number') {
+    console.error('연속 번호 압축은 번호형 본문 인용에만 적용됩니다.')
   }
   if (ext !== '.txt') initRhwp()
   const plan = ext === '.txt'
-    ? compileText(utf8(input, draft), readBib, style)
-    : compileHwp(input, readBib, style, { italicJournal })
+    ? compileText(utf8(input, draft), readBib, style, options)
+    : compileHwp(input, readBib, style, options)
   if ('format' in plan && '.' + plan.format !== ext) throw new Error('입력 파일 형식과 확장자가 다릅니다.')
   if (stdout) return process.stdout.write(plan.output.map(s => s.join('\n')).join('\n\n'))
   if (!check) save(draft, output, plan.bytes, !!values.force)
-  console.log(`본문 ${styles[style.citation].label} · 목록 ${styles[style.bibliography].label}`)
-  if (italicJournal && 'format' in plan) console.log(`학술지명 기울임 ${plan.journalRanges.length}곳`)
+  const list = values.bst ? `BibTeX ${values.bst}.bst` : styles[style.bibliography].label
+  console.log(`본문 ${styles[style.citation].label} · 목록 ${list}`)
+  if (options.fonting) console.log(`양식 글자 서식 ${plan.fontRuns.length}구간 적용`)
   console.log(`인용 ${plan.edits.length}곳 · 참고문헌 ${plan.references.length}편 · ${values.bib ?? plan.marker.path}`)
   if (plan.unused.length) console.log(`미인용 ${plan.unused.length}편 제외`)
   console.log(check ? '검증 완료' : `중간본 저장 완료  ${output}`)

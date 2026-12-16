@@ -85,37 +85,42 @@ test('혼합 양식은 제목과 DOI의 연도를 건드리지 않고 다시 조
   assert.match(ieee.references[0], /한국어 2024,”.*2024.*10\.1234\/2024\./)
 })
 
-test('학술지명 기울임은 모든 양식 조합에서 본문·목록 텍스트와 순서를 그대로 유지한다', () => {
+test('폰팅은 모든 조합에서 텍스트를 유지하고 선택한 목록 양식의 장식만 적용한다', () => {
   const body = [draft.split('\n')]
   for (const citation of styleNames) {
     for (const bibliography of styleNames) {
       const pair = { citation, bibliography }
-      const styled = compileBody(body, readBib, pair, { italicJournal: true })
+      const styled = compileBody(body, readBib, pair, { fonting: true })
       const plain = compileBody(body, readBib, pair)
       assert.deepEqual(styled.output, plain.output)
-      assert.deepEqual(plain.journalRanges, [])
-      const names = styled.journalRanges.map(({ index, start, end }) =>
-        Array.from(styled.references[index]).slice(start, end).join(''))
-      assert.deepEqual(names.sort(), ['Journal of Document Design', '문서연구'])
+      assert.deepEqual(plain.fontRuns, [])
+      const names = styled.fontRuns.filter(run => run.paragraph >= styled.marker.paragraph && run.props.italic)
+        .map(({ section, paragraph, start, end }) => Array.from(styled.output[section][paragraph]).slice(start, end).join(''))
+      const expected = ['numeric', 'vancouver'].includes(bibliography)
+        ? [] : ['Journal of Document Design', '문서연구', '논문 작성과 편집']
+      if (bibliography === 'apa') expected.push('3', '8')
+      assert.deepEqual(names.sort(), expected.sort(), `${citation} + ${bibliography}`)
       assert.equal(styled.library.get('김2024')?.['container-title'], '문서연구')
     }
   }
 })
 
-test('출력에 쓰인 학술지 약칭, 대소문자와 구두점을 구별하고 도서·학회명은 제외한다', () => {
+test('실제 약칭, 학회록, 단행본, 권과 출판 상태를 양식별로 꾸민다', () => {
   const data = `@article{a,author={Lee, A},title={논문 \uE000},journal={a journal of examples},
     shortjournal={J. Appl. Phys.},year={2025},volume=5}
     @article{b,author={Park, B},title={질문},journaltitle={왜?},year={2024}}
     @inproceedings{c,title={발표},booktitle={학술대회},year={2022}}
     @book{d,title={단행본},year={2023}}
-    @article{e,title={학술지 미기재},year={2024}}`
+    @article{e,title={학술지 미기재},year={2024},pubstate={forthcoming}}`
   const body = [['\\cite{a,b,c,d,e}', '\\references{paper.bib}']]
-  const names = (style: Style) => {
-    const plan = compileBody(body, () => data, style, { italicJournal: true })
-    return plan.journalRanges.map(({ index, start, end }) =>
-      Array.from(plan.references[index]).slice(start, end).join('')).sort()
+  const names = (style: Style, inline = false) => {
+    const plan = compileBody(body, () => data, style, { fonting: true })
+    assert.ok(plan.references.join('').includes('\uE000'))
+    return plan.fontRuns.filter(run => (run.paragraph === 0) === inline).map(({ paragraph, start, end, props }) =>
+      (props.bold ? '굵게 ' : '') + Array.from(plan.output[0][paragraph]).slice(start, end).join('')).sort()
   }
-  assert.deepEqual(names('ieee'), ['J. Appl. Phys.', '왜?'])
-  assert.deepEqual(names('vancouver'), ['J Appl Phys', '왜?'])
-  assert.deepEqual(names('apa'), ['A Journal of Examples', '왜?'])
+  assert.deepEqual(names('ieee'), ['J. Appl. Phys.', '왜?', '학술대회', '단행본', '굵게 Forthcoming'].sort())
+  assert.deepEqual(names('vancouver'), [])
+  assert.deepEqual(names('apa'), ['A Journal of Examples', '왜?', '학술대회', '단행본', '5', '학술지 미기재'].sort())
+  assert.deepEqual(names('apa', true), ['단행본', '학술지 미기재'])
 })

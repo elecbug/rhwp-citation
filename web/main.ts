@@ -2,7 +2,9 @@ import init, { HwpDocument } from '@rhwp/core'
 import wasm from '@rhwp/core/rhwp_bg.wasm?url'
 import exampleDraft from '../examples/paper.hwp?url'
 import exampleBib from '../examples/refs/paper.bib?url'
-import { parseBib } from '../src/bibliography.ts'
+import academicDraft from '../examples/academic.hwp?url'
+import academicBib from '../examples/refs/academic.bib?url'
+import { displayTitle, parseBib } from '../src/bibliography.ts'
 import { parseStyle, styleNames, styles, usesNumbering, type StylePair } from '../src/styles.ts'
 import { compileText, outputName, utf8 } from '../src/compiler.ts'
 import { compileHwp } from '../src/hwp.ts'
@@ -13,8 +15,10 @@ const input = (id: string) => byId(id) as HTMLInputElement
 const preview = byId('preview')
 const citationStyle = byId('citationStyle') as HTMLSelectElement
 const bibliographyStyle = byId('bibliographyStyle') as HTMLSelectElement
-const italicJournal = input('italicJournal')
-const journalHint = byId('journalHint')
+const fonting = input('fonting')
+const fontingHint = byId('fontingHint')
+const compression = byId('compression') as HTMLSelectElement
+const supplement = input('supplement')
 for (const name of styleNames) {
   const { label, example } = styles[name]
   citationStyle.add(new Option(`${label}  ${example}`, name))
@@ -34,9 +38,11 @@ function selectedStyles(): StylePair {
 const save = byId('save') as HTMLButtonElement
 const search = input('search')
 const notice = byId('notice')
-const links = document.querySelectorAll<HTMLAnchorElement>('.links a')
-links[0].href = exampleDraft
-links[1].href = exampleBib
+const examples = { 'paper.hwp': exampleDraft, 'paper.bib': exampleBib,
+  'academic.hwp': academicDraft, 'academic.bib': academicBib }
+for (const [name, url] of Object.entries(examples)) {
+  document.querySelector<HTMLAnchorElement>(`.links a[download="${name}"]`)!.href = url
+}
 
 const context = document.createElement('canvas').getContext('2d')!
 Object.assign(globalThis, {
@@ -82,13 +88,14 @@ function listBooks() {
     const author = book.author?.map(a => a.literal ?? a.family).join(', ')
     const year = book.issued?.['date-parts']?.[0]?.[0]
     const info = [author, year].filter(Boolean).join(' · ')
-    if (![book.title, key, info].join(' ').toLowerCase().includes(query)) continue
+    const title = displayTitle(book)
+    if (![title, key, info].join(' ').toLowerCase().includes(query)) continue
     const btn = document.createElement('button')
     const label = document.createElement('b')
     const detail = document.createElement('small')
     label.textContent = key
     detail.textContent = info
-    btn.append(label, book.title ?? '제목 없음', detail)
+    btn.append(label, title ?? '제목 없음', detail)
     const command = `\\cite{${key}}`
     btn.title = command
     btn.onclick = async () => {
@@ -171,8 +178,14 @@ function renderPages() {
 
 function refresh() {
   const style = selectedStyles()
-  italicJournal.disabled = !!draft && /\.txt$/i.test(draft.name)
-  journalHint.textContent = italicJournal.disabled ? 'TXT는 서식 없음' : 'HWP·HWPX'
+  fonting.disabled = !!draft && /\.txt$/i.test(draft.name)
+  fontingHint.textContent = fonting.disabled ? 'TXT는 서식 없음' : 'HWP·HWPX'
+  compression.disabled = styles[style.citation].kind !== 'number'
+  const options = {
+    fonting: fonting.checked && !fonting.disabled,
+    compressCitations: compression.disabled || compression.value === 'auto' ? undefined : compression.value === 'on',
+    strictCsl: !supplement.checked,
+  }
   page = 0
   save.disabled = true
   compiled = undefined
@@ -194,15 +207,13 @@ function refresh() {
         return bibliography!
       }
       const plan = /\.txt$/i.test(draft.name)
-        ? compileText(utf8(draft.bytes, draft.name), readBib, style)
-        : compileHwp(draft.bytes, readBib, style, { italicJournal: italicJournal.checked })
+        ? compileText(utf8(draft.bytes, draft.name), readBib, style, options)
+        : compileHwp(draft.bytes, readBib, style, options)
       if ('format' in plan && !draft.name.toLowerCase().endsWith('.' + plan.format)) {
         throw new Error('파일 형식과 확장자가 다릅니다.')
       }
       compiled = plan
-      if (italicJournal.checked && 'format' in plan) {
-        journalHint.textContent = `${plan.journalRanges.length}곳 적용`
-      }
+      if (options.fonting) fontingHint.textContent = `${plan.fontRuns.length}구간 적용`
       library = plan.library
       status.textContent = `${isDemo ? '예제 · ' : ''}인용 ${plan.edits.length}곳 · 참고문헌 ${plan.references.length}편`
       save.disabled = false
@@ -245,15 +256,23 @@ async function open(files: File[], demo = false) {
   }
 }
 
-async function loadDemo() {
+async function loadDemo(academic = false) {
   const id = ++generation
   try {
-    const files = await Promise.all([exampleDraft, exampleBib].map(async (url, i) => {
-      const response = await fetch(url)
+    const name = academic ? 'academic' : 'paper'
+    const files = await Promise.all((['hwp', 'bib'] as const).map(async ext => {
+      const filename = `${name}.${ext}` as const
+      const response = await fetch(examples[filename])
       if (!response.ok) throw new Error('예제 파일을 열 수 없습니다.')
-      return new File([await response.blob()], i ? 'paper.bib' : 'paper.hwp')
+      return new File([await response.blob()], filename)
     }))
-    if (id === generation) await open(files, true)
+    if (id !== generation) return
+    citationStyle.value = academic ? 'ieee' : 'numeric'
+    bibliographyStyle.value = ''
+    compression.value = academic ? 'on' : 'auto'
+    fonting.checked = academic
+    supplement.checked = true
+    await open(files, true)
   } catch (error) {
     if (id === generation) message(String(error))
   }
@@ -272,7 +291,7 @@ document.ondrop = event => {
   event.preventDefault()
   if (event.dataTransfer?.files.length) void open([...event.dataTransfer.files])
 }
-citationStyle.onchange = bibliographyStyle.onchange = italicJournal.onchange = refresh
+for (const control of [citationStyle, bibliographyStyle, fonting, compression, supplement]) control.onchange = refresh
 for (const button of document.querySelectorAll<HTMLButtonElement>('#views button')) {
   button.onclick = () => {
     for (const other of button.parentElement!.children) other.setAttribute('aria-pressed', String(other === button))
@@ -281,7 +300,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('#views button
     render()
   }
 }
-byId('demo').onclick = loadDemo
+byId('demo').onclick = () => loadDemo()
+byId('academicDemo').onclick = () => loadDemo(true)
 byId('help').onclick = () => document.querySelector('dialog')!.showModal()
 byId('prev').onclick = () => { page--; render() }
 byId('next').onclick = () => { page++; render() }

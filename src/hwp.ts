@@ -1,7 +1,6 @@
 import { HwpDocument } from '@rhwp/core'
-import type { BibliographyOptions } from './bibliography.ts'
 import type { StyleChoice } from './styles.ts'
-import { compileBody, type ReadBib } from './compiler.ts'
+import { compileBody, type CompileOptions, type ReadBib } from './compiler.ts'
 import { charCount, hasCommand, positionLabel, type Position } from './markers.ts'
 import { refreshPreview } from './preview.ts'
 
@@ -77,8 +76,8 @@ function apply(doc: HwpDocument, plan: ReturnType<typeof compileBody>) {
       doc.insertText(section, paragraph + i, 0, references[i])
     }
     // Apply styling last so newly inserted paragraphs cannot inherit it.
-    for (const { index, start, end } of plan.journalRanges) {
-      doc.applyCharFormat(section, paragraph + index, start, end, '{"italic":true}')
+    for (const run of plan.fontRuns) {
+      doc.applyCharFormat(run.section, run.paragraph, run.start, run.end, JSON.stringify(run.props))
     }
   } finally {
     doc.endBatch()
@@ -86,7 +85,7 @@ function apply(doc: HwpDocument, plan: ReturnType<typeof compileBody>) {
 }
 
 function exportChecked(doc: HwpDocument, plan: ReturnType<typeof compileBody>, format: string) {
-  const { output, marker, journalRanges } = plan
+  const { output, fontRuns } = plan
   const exported = format === 'hwp' ? doc.exportHwpWithReport() : doc.exportHwpxWithReport()
   let bytes: Uint8Array
   try {
@@ -110,11 +109,11 @@ function exportChecked(doc: HwpDocument, plan: ReturnType<typeof compileBody>, f
         if (text !== actual[s][p]) throw new Error(`저장 후 ${s + 1}구역 ${p + 1}문단 본문이 달라졌습니다.`)
       }
     }
-    for (const { index, start, end } of journalRanges) {
-      const paragraph = marker.paragraph + index
+    for (const { section, paragraph, start, end, props } of fontRuns) {
       for (const offset of [start, end - 1]) {
-        if (!JSON.parse(reopened.getCharPropertiesAt(marker.section, paragraph, offset)).italic) {
-          throw new Error(`저장 후 참고문헌 ${index + 1}번째 항목의 학술지명 기울임이 사라졌습니다.`)
+        const actual = JSON.parse(reopened.getCharPropertiesAt(section, paragraph, offset))
+        if (Object.entries(props).some(([key, value]) => actual[key] !== value)) {
+          throw new Error(`저장 후 ${section + 1}구역 ${paragraph + 1}문단의 인용 글자 서식이 달라졌습니다.`)
         }
       }
     }
@@ -125,7 +124,7 @@ function exportChecked(doc: HwpDocument, plan: ReturnType<typeof compileBody>, f
 }
 
 export function compileHwp(bytes: Uint8Array, readBib: ReadBib, style: StyleChoice = 'numeric',
-  options?: BibliographyOptions) {
+  options?: CompileOptions) {
   const doc = new HwpDocument(bytes)
   try {
     const format = doc.getSourceFormat()

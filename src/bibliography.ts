@@ -1,54 +1,32 @@
 import { plugins, type CSL } from '@citation-js/core'
-import '@citation-js/plugin-bibtex'
 import '@citation-js/plugin-csl'
 import * as bundled from '#csl-styles'
-import { charCount, positionLabel, validKey, type Citation } from './markers.ts'
+import type { Reference } from './bibtex.ts'
+import { positionLabel, type Citation } from './markers.ts'
+import { formattedText, type FormattedText, type OutputMode } from './fonting.ts'
 import { selectStyles, styles, usesNumbering, type Style, type StyleChoice, type StylePair } from './styles.ts'
+import { addSupplements, withFallbackFields } from './supplements.ts'
 
+export { parseBib } from './bibtex.ts'
 export type { Style, StyleChoice, StylePair } from './styles.ts'
-export type BibliographyOptions = { italicJournal?: boolean }
-type JournalRange = { index: number, start: number, end: number }
+export type BibliographyOptions = {
+  fonting?: boolean
+  compressCitations?: boolean
+  strictCsl?: boolean
+}
 
 const csl = plugins.config.get('@csl')
 for (const [name, xml] of Object.entries(bundled)) csl.styles.add(name, xml)
 
-export function parseBib(bib: string) {
-  let entries: CSL[]
-  try {
-    // Force a local BibTeX/BibLaTeX parser. Never auto-detect a URL or a DOI.
-    entries = plugins.input.chain(bib, {
-      forceType: '@biblatex/text', target: '@csl/list+object',
-      generateGraph: false, maxChainLength: 5, strict: true,
-    })
-  } catch (error) {
-    throw new Error(`.bib 구문 오류 — ${error instanceof Error ? error.message : error}`)
-  }
-  if (!entries.length) throw new Error('.bib 파일에 문헌이 없습니다.')
-  const library = new Map<string, CSL>()
-  for (const entry of entries) {
-    const key = String(entry.id).normalize('NFC')
-    if (!validKey(key)) throw new Error(`사용할 수 없는 문헌 키입니다. ${key}`)
-    if (library.has(key)) throw new Error(`.bib에서 키가 중복됩니다. ${key}`)
-    // Keep user keys outside the processor's internal object keys.
-    library.set(key, { ...entry, id: `ref-${library.size}` })
-  }
-  return library
-}
-
-// Each reference occupies one real paragraph. No HTML, fields or CSL metadata.
-function plainText(value: string) {
-  const text = value.trim().replace(/[\r\n\t]+/gu, ' ')
-  if (!text || text.includes('CSL STYLE ERROR')) {
-    throw new Error('서지 정보를 조판할 수 없습니다. 문헌의 제목과 저자를 확인하세요.')
-  }
-  return text
+export function displayTitle(book: CSL) {
+  return book.title?.replace(/<\/?(?:i|b|u|sub|sup|span)(?: [^>]*)?>/giu, '').trim().normalize('NFC')
 }
 
 // A stable key wins over an exact title. Never guess between homonyms.
 export function resolveCitations(citations: Citation[], library: Map<string, CSL>) {
   const titles = new Map<string, string[]>()
   for (const [key, book] of library) {
-    const title = book.title?.trim().normalize('NFC')
+    const title = displayTitle(book)
     if (!title) continue
     const keys = titles.get(title) ?? []
     keys.push(key)
@@ -81,22 +59,60 @@ type Cluster = {
   properties: { noteIndex: number }
 }
 
-// citeproc-js keeps disambiguation and the normalized fields in its registry.
 type Processor = {
-  rebuildProcessorState(clusters: Cluster[], format: 'text'): [string, number, string][]
+  rebuildProcessorState(clusters: Cluster[], format: OutputMode): [string, number, string][]
   updateItems(ids: string[], noSort: boolean): string[]
   makeBibliography(): [{ entry_ids: string[][] }, string[]]
-  registry: {
-    registry: Record<string, { disambig: { year_suffix: string | false } }>
-    refhash: Record<string, CSL>
+  registry: { registry: Record<string, { disambig: { year_suffix: string | false } }> }
+}
+
+function processor(data: CSL[], style: Style, mode: OutputMode): Processor {
+  const name = styles[style].csl
+  if (mode === 'text') return csl.engine(data, name, 'en-US', mode)
+  const variant = `rhwp-${name}`
+  if (!csl.styles.has(variant)) {
+    // citeproc-js strips italics from individual non-Roman text variables.
+    // Move the same decoration onto a one-field group to retain it in Korean.
+    const xml = csl.styles.get(name).replace(
+      /<text\b(?=[^<>]*\bvariable=)([^<>]*) font-style="italic"([^<>]*)\/>/g,
+      '<group font-style="italic"><text$1$2/></group>')
+    csl.styles.add(variant, xml)
   }
+  return csl.engine(data, variant, 'en-US', mode)
 }
 
-function processor(data: CSL[], style: Style): Processor {
-  return csl.engine(data, styles[style].csl, 'en-US', 'text')
+// For a run of two numbers keep both labels. Sorting is local to the citation,
+// so it never changes the order in which references were first assigned IDs.
+function numberGroup(numbers: number[], style: Style, compress: boolean) {
+  const labels: string[] = []
+  const label = (n: number) => style === 'ieee' ? `[${n}]` : String(n)
+  numbers.sort((a, b) => a - b)
+  for (let i = 0; i < numbers.length; i++) {
+    let end = i
+    if (compress) {
+      while (end + 1 < numbers.length && numbers[end + 1] === numbers[end] + 1) end++
+    }
+    if (end - i >= 2) {
+      labels.push(`${label(numbers[i])}–${label(numbers[end])}`)
+      i = end
+    } else {
+      labels.push(label(numbers[i]))
+    }
+  }
+  if (style === 'vancouver') return `(${labels.join(',')})`
+  if (style === 'ieee') return labels.join(', ')
+  return `[${labels.join(', ')}]`
 }
 
-function renderInline(engine: Processor, citations: Citation[], used: Map<string, CSL>, style: Style) {
+function numberCitation(ids: number[], style: Style, page?: string, compress = style === 'vancouver') {
+  if (!page) return numberGroup(ids, style, compress)
+  if (style === 'numeric') return `[${ids[0]}, ${page}쪽]`
+  const locator = `${ids[0]}, ${page.includes('–') ? 'pp.' : 'p.'} ${page}`
+  return style === 'vancouver' ? `(${locator})` : `[${locator}]`
+}
+
+function renderInline(engine: Processor, citations: Citation[], used: Map<string, CSL>, style: Style,
+  mode: OutputMode, compress?: boolean): FormattedText[] {
   const numbers = new Map([...used.keys()].map((key, i) => [key, i + 1]))
   const clusters = citations.map(({ keys, page }, i) => ({
     citationID: `cite-${i}`,
@@ -107,67 +123,19 @@ function renderInline(engine: Processor, citations: Citation[], used: Map<string
     properties: { noteIndex: 0 },
   }))
   // Resolve all clusters together, including citations that disambiguate earlier ones.
-  const rendered = engine.rebuildProcessorState(clusters, 'text')
+  const rendered = engine.rebuildProcessorState(clusters, mode)
   return citations.map(({ keys, page }, i) => {
-    if (style === 'numeric') {
-      const ids = keys.map(key => numbers.get(key)!).sort((a, b) => a - b)
-      return `[${ids.join(', ')}${page ? `, ${page}쪽` : ''}]`
+    if (style === 'numeric' || (style === 'vancouver' && page) ||
+        (styles[style].kind === 'number' && !page && compress !== undefined)) {
+      const ids = keys.map(key => numbers.get(key)!)
+      return { text: numberCitation(ids, style, page, compress), runs: [] }
     }
-    // The bundled Vancouver CSL omits locators. Keep the user's page explicit.
-    if (style === 'vancouver' && page) {
-      return `(${numbers.get(keys[0])}, ${page.includes('–') ? 'pp.' : 'p.'} ${page})`
-    }
-    return plainText(rendered[i][2])
+    return formattedText(rendered[i][2], mode)
   })
 }
 
-// Render a second copy with only the journal fields masked, after sorting and
-// disambiguation. This identifies the printed field even when the article title
-// repeats it, or CSL changes case, shortens a name or strips periods.
-function findJournalRanges(engine: Processor, order: string[], references: string[],
-  formatRow: (row: string, index: number) => string): JournalRange[] {
-  const { refhash } = engine.registry
-  const masked = { ...refhash }
-  let marker = '\uE000'
-  while (references.some(text => text.includes(marker))) marker += marker
-  const indices: number[] = []
-  for (const [index, id] of order.entries()) {
-    const item = refhash[id]
-    if (item.type !== 'article-journal') continue
-    const fields = ['container-title', 'container-title-short', 'journalAbbreviation'] as const
-    if (!fields.some(key => item[key])) continue
-    masked[id] = { ...item }
-    for (const key of fields) if (item[key]) masked[id][key] = marker
-    indices.push(index)
-  }
-  if (!indices.length) return []
-
-  const ranges: JournalRange[] = []
-  try {
-    engine.registry.refhash = masked
-    const [meta, rows] = engine.makeBibliography()
-    for (const index of indices) {
-      const text = references[index]
-      const probe = formatRow(rows[index], index)
-      if (probe === text) continue // The style omitted this field.
-      const [before, after, extra] = probe.split(marker)
-      // A title ending in a question mark or closing quote can absorb the
-      // separator that follows the placeholder in the second rendering.
-      const suffix = after && !text.endsWith(after) ? after.replace(/^[.,:;!?]/u, '') : after
-      if (meta.entry_ids[index]?.[0] !== order[index] || extra !== undefined || suffix === undefined ||
-          !text.startsWith(before) || !text.endsWith(suffix) || before.length + suffix.length >= text.length) {
-        throw new Error(`참고문헌 ${index + 1}번째 항목에서 학술지명 범위를 확인할 수 없습니다.`)
-      }
-      ranges.push({ index, start: charCount(before), end: charCount(text) - charCount(suffix) })
-    }
-  } finally {
-    // Citation.js reuses the processor across compilations in the browser.
-    engine.registry.refhash = refhash
-  }
-  return ranges
-}
-
-function renderList(inline: Processor, data: CSL[], pair: StylePair, options: BibliographyOptions) {
+function renderList(inline: Processor, data: Reference[], pair: StylePair, mode: OutputMode,
+  strictCsl = false): FormattedText[] {
   const { citation, bibliography } = pair
   const body = styles[citation]
   const list = styles[bibliography]
@@ -175,12 +143,11 @@ function renderList(inline: Processor, data: CSL[], pair: StylePair, options: Bi
   const ids = data.map(item => String(item.id))
   let engine = inline
   if (body.csl !== list.csl) {
-    engine = processor(data, bibliography)
+    engine = processor(data, bibliography, mode)
     // Numeric labels must keep first-mention order even with an author-sorted style.
     engine.updateItems(ids, numbered)
     if (body.kind === 'author-date') {
-      // Transfer a/b by stable item ID, before CSL formats the date. A year may
-      // also occur in the title, DOI or page range, so never rewrite rendered text.
+      // Transfer a/b by stable item ID before CSL formats the date.
       for (const id of ids) {
         engine.registry.registry[id].disambig.year_suffix = inline.registry.registry[id].disambig.year_suffix
       }
@@ -193,37 +160,52 @@ function renderList(inline: Processor, data: CSL[], pair: StylePair, options: Bi
       ids.some((id, i) => !included.has(id) || (numbered && id !== order[i]))) {
     throw new Error('인용 목록과 참고문헌의 항목 또는 번호가 일치하지 않습니다.')
   }
-  function formatRow(row: string, i: number) {
-    const text = plainText(row)
+  const entries = rows.map((row, i) => {
+    let text = row.trim()
     if (bibliography === 'numeric') {
       const prefix = `${i + 1}. `
       if (!text.startsWith(prefix)) throw new Error('참고문헌 번호가 일치하지 않습니다.')
-      return `[${i + 1}] ${text.slice(prefix.length)}`
-    }
-    if (numbered && list.kind !== 'number') {
+      text = `[${i + 1}] ${text.slice(prefix.length)}`
+    } else if (numbered && list.kind !== 'number') {
       const prefix = citation === 'vancouver' ? `${i + 1}.` : `[${i + 1}]`
-      return `${prefix} ${text}`
+      text = `${prefix} ${text}`
     }
-    return text
+    return formattedText(text, mode)
+  })
+  if (!strictCsl) {
+    const byId = new Map(data.map(item => [String(item.id), item]))
+    addSupplements(entries, order.map(id => byId.get(id)!), mode)
   }
-  const references = rows.map(formatRow)
-  const journalRanges = options.italicJournal ? findJournalRanges(engine, order, references, formatRow) : []
-  return { references, journalRanges }
+  return entries
 }
 
-export function formatCitations(citations: Citation[], library: Map<string, CSL>, choice: StyleChoice,
-  options: BibliographyOptions = {}) {
+export function formatCitations(citations: Citation[], library: Map<string, Reference>, choice: StyleChoice,
+  options: BibliographyOptions = {},
+  classic?: (keys: string[], mode: OutputMode) => Map<string, FormattedText>) {
   const pair = selectStyles(choice)
-  const used = new Map<string, CSL>()
+  const mode: OutputMode = options.fonting ? 'rhwp' : 'text'
+  const used = new Map<string, Reference>()
   for (const { keys } of citations) {
     for (const key of keys) used.set(key, library.get(key)!)
   }
-  const data = [...used.values()]
-  const inline = processor(data, pair.citation)
-  const replacements = renderInline(inline, citations, used, pair.citation)
+  const unused = [...library.keys()].filter(key => !used.has(key))
+  if (classic) {
+    if (styles[pair.citation].kind !== 'number') throw new Error('--bst는 번호형 본문 양식과 함께 사용하세요.')
+    const keys = [...used].map(([key, item]) => item['citation-key'] || key)
+    const list = classic(keys, mode)
+    const numbers = new Map([...list.keys()].map((key, i) => [key, i + 1]))
+    const replacements = citations.map(({ keys, page }) => ({
+      text: numberCitation(keys.map(key => numbers.get(key)!), pair.citation, page, options.compressCitations),
+      runs: [],
+    }))
+    return { replacements, references: [...list.values()], unused }
+  }
+  const data = [...used.values()].map(item => options.strictCsl ? item : withFallbackFields(item))
+  const inline = processor(data, pair.citation, mode)
+  const replacements = renderInline(inline, citations, used, pair.citation, mode, options.compressCitations)
   return {
     replacements,
-    ...renderList(inline, data, pair, options),
-    unused: [...library.keys()].filter(key => !used.has(key)),
+    references: renderList(inline, data, pair, mode, options.strictCsl),
+    unused,
   }
 }
