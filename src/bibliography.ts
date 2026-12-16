@@ -1,13 +1,13 @@
 import { plugins, type CSL } from '@citation-js/core'
 import '@citation-js/plugin-csl'
 import * as bundled from '#csl-styles'
-import type { Reference } from './bibtex.ts'
+import { displayTitle, type Reference } from './bibtex.ts'
 import { positionLabel, type Citation } from './markers.ts'
 import { formattedText, type FormattedText, type OutputMode } from './fonting.ts'
 import { selectStyles, styles, usesNumbering, type Style, type StyleChoice, type StylePair } from './styles.ts'
 import { addSupplements, withFallbackFields } from './supplements.ts'
 
-export { parseBib } from './bibtex.ts'
+export { displayTitle, parseBib } from './bibtex.ts'
 export type { Style, StyleChoice, StylePair } from './styles.ts'
 export type BibliographyOptions = {
   fonting?: boolean
@@ -17,10 +17,6 @@ export type BibliographyOptions = {
 
 const csl = plugins.config.get('@csl')
 for (const [name, xml] of Object.entries(bundled)) csl.styles.add(name, xml)
-
-export function displayTitle(book: CSL) {
-  return book.title?.replace(/<\/?(?:i|b|u|sub|sup|span)(?: [^>]*)?>/giu, '').trim().normalize('NFC')
-}
 
 // A stable key wins over an exact title. Never guess between homonyms.
 export function resolveCitations(citations: Citation[], library: Map<string, CSL>) {
@@ -62,7 +58,8 @@ type Cluster = {
 type Processor = {
   rebuildProcessorState(clusters: Cluster[], format: OutputMode): [string, number, string][]
   updateItems(ids: string[], noSort: boolean): string[]
-  makeBibliography(): [{ entry_ids: string[][] }, string[]]
+  makeBibliography(section?: { include: { field: string, value: string }[] }): [{ entry_ids: string[][] }, string[]]
+  bibliography: { opt: { inheritedAttributes: Record<string, unknown> } }
   registry: { registry: Record<string, { disambig: { year_suffix: string | false } }> }
 }
 
@@ -135,7 +132,7 @@ function renderInline(engine: Processor, citations: Citation[], used: Map<string
 }
 
 function renderList(inline: Processor, data: Reference[], pair: StylePair, mode: OutputMode,
-  strictCsl = false): FormattedText[] {
+  strictCsl = false) {
   const { citation, bibliography } = pair
   const body = styles[citation]
   const list = styles[bibliography]
@@ -155,6 +152,28 @@ function renderList(inline: Processor, data: Reference[], pair: StylePair, mode:
   }
   const [meta, rows] = engine.makeBibliography()
   const order = meta.entry_ids.map(([id]) => id)
+  // APA usually ends a truncated list with the final author's name. The
+  // final author is unknown for BibTeX "and others". Re-render just those
+  // entries with an explicit et al., keeping complete long lists unchanged.
+  const options = engine.bibliography.opt
+  const attrs = options.inheritedAttributes
+  if (attrs['et-al-use-last']) {
+    const include = data.filter(item => [item.author, item.editor].some(
+      names => names?.at(-1)?.['dropping-particle'] === 'et al.'))
+      .map(item => ({ field: 'id', value: String(item.id) }))
+    if (include.length) {
+      // Citation.js caches engines. Never leave the fallback active for a
+      // later document or change the shared style's original attributes.
+      options.inheritedAttributes = { ...attrs, 'et-al-use-last': false, 'delimiter-precedes-et-al': 'always' }
+      try {
+        const [ids, alternate] = engine.makeBibliography({ include })
+        const fallback = new Map(ids.entry_ids.map(([id], i) => [id, alternate[i]]))
+        for (const [i, id] of order.entries()) rows[i] = fallback.get(id) ?? rows[i]
+      } finally {
+        options.inheritedAttributes = attrs
+      }
+    }
+  }
   const included = new Set(order)
   if (rows.length !== ids.length || included.size !== ids.length ||
       ids.some((id, i) => !included.has(id) || (numbered && id !== order[i]))) {
@@ -176,7 +195,7 @@ function renderList(inline: Processor, data: Reference[], pair: StylePair, mode:
     const byId = new Map(data.map(item => [String(item.id), item]))
     addSupplements(entries, order.map(id => byId.get(id)!), mode)
   }
-  return entries
+  return { entries, order }
 }
 
 export function formatCitations(citations: Citation[], library: Map<string, Reference>, choice: StyleChoice,
@@ -198,14 +217,13 @@ export function formatCitations(citations: Citation[], library: Map<string, Refe
       text: numberCitation(keys.map(key => numbers.get(key)!), pair.citation, page, options.compressCitations),
       runs: [],
     }))
-    return { replacements, references: [...list.values()], unused }
+    return { replacements, references: [...list.values()], referenceKeys: [...list.keys()], unused }
   }
   const data = [...used.values()].map(item => options.strictCsl ? item : withFallbackFields(item))
   const inline = processor(data, pair.citation, mode)
   const replacements = renderInline(inline, citations, used, pair.citation, mode, options.compressCitations)
-  return {
-    replacements,
-    references: renderList(inline, data, pair, mode, options.strictCsl),
-    unused,
-  }
+  const { entries, order } = renderList(inline, data, pair, mode, options.strictCsl)
+  const keysById = new Map([...used].map(([key, item]) => [String(item.id), key]))
+  const referenceKeys = order.map(id => keysById.get(id)!)
+  return { replacements, references: entries, referenceKeys, unused }
 }

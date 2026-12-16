@@ -31,6 +31,8 @@ export function withFallbackFields(item: Reference): Reference {
 
 function comparable(value: string) {
   return value.normalize('NFC').toLowerCase()
+    // Citeproc applies smart punctuation to prose, including series names.
+    .replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"').replace(/[‐‑–]/gu, '-')
     .replace(/<\/?(?:i|b|u|sub|sup|span)(?: [^>]*)?>/gu, '')
     .replace(/https?:\/\/(?:dx\.)?doi\.org\/|\bdoi\s*:\s*/gu, '')
     .replace(/https?:\/\/arxiv\.org\/(?:abs|pdf)\/|\barxiv:\s*/gu, 'arxiv:')
@@ -46,15 +48,19 @@ function remainingFields(item: Reference, printed: string) {
   const { extras } = item
   const body = printed.replace(/^(?:\[\d+\]|\d+\.)\s+/u, '')
   let text = ''
-  function present(key: string) {
+  function present(key: string, identifier = false) {
     const needle = comparable(key)
+    // Chapter DOIs and publisher URLs often embed an ISBN or ISSN. They
+    // are not an independently printed book or journal identifier.
+    const output = body + ' ' + text
+    const visible = identifier ? output.replace(/\b(?:https?:\/\/|10\.\d{4,9}\/)\S+/giu, ' ') : output
     // A short value like "AI" must not disappear inside a word like "main".
     const literal = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return !needle || new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, 'u')
-      .test(comparable(body + ' ' + text))
+      .test(comparable(visible))
   }
-  function add(value?: string, key = value) {
-    if (!value || !key || present(key)) return
+  function add(value?: string, key = value, identifier = false) {
+    if (!value || !key || present(key, identifier)) return
     text += separator(text) + value.trim()
   }
   add(extras.howpublished)
@@ -72,7 +78,7 @@ function remainingFields(item: Reference, printed: string) {
   add(extras.institution)
   add(item['event-title'])
   add(extras.venue)
-  if (extras.eid) add(`Art. no. ${extras.eid}`, extras.eid)
+  if (extras.eid) add(`Art. no. ${extras.eid}`, extras.eid, true)
   if (item.status) add(item.status[0].toUpperCase() + item.status.slice(1))
   add(item.note)
   add(extras.addendum)
@@ -89,7 +95,7 @@ function remainingFields(item: Reference, printed: string) {
     add(extras.eprint)
   }
   for (const key of ['ISBN', 'ISSN', 'PMID', 'PMCID'] as const) {
-    if (item[key]) add(`${key} ${item[key]}`, item[key])
+    if (item[key]) add(`${key} ${item[key]}`, item[key], true)
   }
   if (item.DOI) add(`https://doi.org/${item.DOI}`, item.DOI)
   add(item.URL)

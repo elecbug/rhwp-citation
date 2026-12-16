@@ -18,8 +18,21 @@ export function positionLabel({ section, paragraph, offset }: Position) {
 }
 
 export function validKey(key: string) {
-  return /^[^,{}\\\s]+$/u.test(key)
+  return /^[^,{}\\\s\p{Cc}]+$/u.test(key)
 }
+
+export function citeCommand(keys: string[], locator = '') {
+  const ids = keys.map(key => key.normalize('NFC'))
+  if (!ids.length || !ids.every(validKey)) throw new Error('올바른 문헌 키를 선택하세요.')
+  if (new Set(ids).size !== ids.length) throw new Error('같은 문헌을 두 번 선택할 수 없습니다.')
+  const page = normalizePage(locator)
+  if (page && !validPage(page, ids.length)) throw new Error(pageHelp)
+  return `\\cite${page ? `[${page.replace('–', '-')}]` : ''}{${ids.join(',')}}`
+}
+
+const pageHelp = '쪽 번호는 문헌 하나에만 \\cite[42-43]{키}처럼 지정하세요.'
+const normalizePage = (value: string) => value.trim().replace(/\s*(?:--?|–)\s*/gu, '–')
+const validPage = (page: string, length: number) => length === 1 && /^\d+(?:–\d+)?$/u.test(page)
 
 // Korean keyboards and documents can contain a real won sign instead of U+005C.
 // A doubled prefix quotes a command literally in the manuscript.
@@ -61,13 +74,13 @@ export function scan(body: string[][]) {
         }
         const [source, locator, group] = parsed
         const keys = group.split(',').map(key => key.trim().normalize('NFC'))
-        const page = locator?.trim().replace(/\s*(?:--?|–)\s*/gu, '–')
+        const page = locator === undefined ? undefined : normalizePage(locator)
         if (keys.some(key => !key || key.includes('\\'))) {
           errors.push(`${label} — 빈 키나 잘못된 문헌 이름입니다. ${source}`)
         } else if (new Set(keys).size !== keys.length) {
           errors.push(`${label} — 같은 인용 안에 키가 중복됩니다. ${source}`)
-        } else if (page !== undefined && (keys.length !== 1 || !/^\d+(?:–\d+)?$/u.test(page))) {
-          errors.push(`${label} — 쪽 번호는 문헌 하나에만 \\cite[42-43]{키}처럼 지정하세요.`)
+        } else if (page !== undefined && !validPage(page, keys.length)) {
+          errors.push(`${label} — ${pageHelp}`)
         } else {
           citations.push({ ...pos, source, keys, page })
         }

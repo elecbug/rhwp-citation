@@ -6,7 +6,11 @@ import { validKey } from './markers.ts'
 // separately, without adding abstracts, files or private annotations to a list.
 const publicFields = ['addendum', 'howpublished', 'organization', 'institution', 'school', 'venue'] as const
 type Extras = Partial<Record<typeof publicFields[number] | 'eprint' | 'eid', string>>
-export type Reference = CSL & { extras: Extras }
+export type Reference = CSL & { extras: Extras, bibtexType: string }
+
+export function displayTitle(book: CSL) {
+  return book.title?.replace(/<\/?(?:i|b|u|sub|sup|span)(?: [^>]*)?>/giu, '').trim().normalize('NFC')
+}
 
 function toCsl(entries: unknown[]) {
   return plugins.input.chain(entries, {
@@ -59,7 +63,8 @@ function parseEntries(bib: string): Reference[] {
     for (const key of publicFields) {
       if (properties[key]) extraText.push({ index, key, value: properties[key] })
     }
-    if (properties.eid) extras[index].eid = String(properties.eid)
+    const articleId = properties.eid || properties['article-number'] || properties.articleno || properties.articlenumber
+    if (articleId) extras[index].eid = String(articleId)
     if (properties.eprint) {
       const type = properties.eprinttype || properties.archiveprefix
       const category = properties.eprintclass || properties.primaryclass
@@ -84,7 +89,25 @@ function parseEntries(bib: string): Reference[] {
     if (parent !== undefined) {
       for (const key of publicFields) fields[key] ??= extras[parent][key]
     }
+    for (const role of ['author', 'editor'] as const) {
+      // BibTeX reserves a trailing unbraced "and others". Citeproc-js
+      // represents this explicit truncation on the last known person.
+      const raw = rows[i].properties[role] ?? (parent !== undefined && rows[parent].properties[role])
+      const people = item[role]
+      if (people && people.length > 1 && people.at(-1)?.family === 'others' &&
+          typeof raw === 'string' && /\s+and\s+others\s*$/u.test(raw)) {
+        const last = people.at(-2)!
+        item[role] = [...people.slice(0, -2), { ...last, 'dropping-particle': 'et al.' }]
+      }
+    }
     if (item.status === 'inpress') item.status = 'in press'
+    // Citation.js returns BibLaTeX localization keys when a .bib omits
+    // type. CSL expects the human-readable genre in the output locale.
+    if (item.type === 'report' && item.genre === 'techreport') item.genre = 'Technical report'
+    if (item.type === 'thesis') {
+      if (item.genre === 'mathesis') item.genre = "Master's thesis"
+      if (item.genre === 'phdthesis') item.genre = 'PhD dissertation'
+    }
     if (item.DOI) {
       const prefix = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i
       item.DOI = item.DOI.trim().replace(prefix, '')
@@ -92,7 +115,7 @@ function parseEntries(bib: string): Reference[] {
         delete item.URL
       }
     }
-    return { ...item, extras: fields }
+    return { ...item, extras: fields, bibtexType: rows[i].type }
   })
 }
 

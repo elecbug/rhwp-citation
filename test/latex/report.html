@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>참고문헌 대조 · rhwp citation</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7f5;color:#17362f;font:15px/1.6 system-ui,"Malgun Gothic",sans-serif}
+main{max-width:1220px;margin:auto;padding:34px 4vw}
+header,article,.controls,.summary{margin-bottom:18px}
+header p{font-weight:700;letter-spacing:.06em;color:#296b58;margin:0}
+h1{font-size:clamp(26px,4vw,38px);margin:.15em 0;letter-spacing:-.05em}
+h2{font-size:14px;margin:0}
+small,summary,.meta{font-size:13px;color:#4c6860}
+.summary,.controls,article{background:white;border:1px solid #dbe4df;border-radius:12px}
+.summary{display:grid;grid-template-columns:1fr 1fr 1fr}
+.summary div{padding:18px 22px}
+.summary div+div{border-left:1px solid #dbe4df}
+.summary strong{font:600 25px/1.4 system-ui;display:block;font-variant-numeric:tabular-nums}
+.controls{padding:18px 20px}
+.bar,article header,.count{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+label{display:flex;align-items:center;gap:7px;font-size:14px}
+label[for=q]{flex:1;min-width:180px}
+select,input[type=search]{max-width:100%;padding:9px 11px;background:#fff;border:1px solid #adbfba;color:inherit;border-radius:7px;font:inherit}
+input[type=search]{width:100%;min-width:0;flex:1}
+input[type=checkbox]{accent-color:#155746}
+a{color:#16604c;font-weight:700}
+.meta{padding-top:12px}
+summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+details{margin-top:10px}
+pre,code{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.count,article header{justify-content:space-between}
+.count{margin:18px 0 10px}
+article{overflow:hidden}
+article header{margin:0;padding:12px 20px;border-bottom:1px solid #e3eae6}
+article code{color:#204f44;font-weight:bold}
+.tag{border-radius:6px;padding:2px 9px;font-size:12px;font-weight:bold;white-space:nowrap;background:#def2e9;color:#175840}
+.other{color:#75420b;background:#fff0d9}
+.two{display:grid;grid-template-columns:1fr 1fr}
+.two div{padding:16px 20px;min-width:0}
+.two div+div{border-left:1px solid #e3eae6;background:#fbfcfa}
+.two p{font:17px/1.55 Georgia,"Malgun Gothic",serif;color:#212d29;margin:8px 0 0;overflow-wrap:anywhere}
+mark{background:#d4f1e7;color:inherit;border-radius:2px}
+.two div+div mark{background:#ffebc8}
+.empty{text-align:center;padding:30px 12px;color:#52645e}
+footer{overflow-wrap:anywhere;color:#536c63;font-size:13px;padding-top:12px}
+@media(max-width:720px){
+main{padding:20px 12px}.summary div{padding:12px 8px}.summary strong{font-size:19px}
+.summary small{font-size:12px}.bar{align-items:stretch}label[for=q],label[for=style]{width:100%;flex:auto}
+select{flex:1;min-width:0}.controls{padding:14px}.two{grid-template-columns:1fr}
+.two div+div{border:0;border-top:1px solid #e3eae6}.two div,article header{padding:12px 14px}
+.two p{font-size:16px}article header{gap:6px}article code{max-width:100%}
+}
+</style>
+<main>
+  <header>
+    <p>rhwp citation &nbsp; / &nbsp; LaTeX</p>
+    <h1>참고문헌 대조</h1>
+    <span id="source"></span>
+  </header>
+  <div class="summary">
+    <div><small>문헌 수</small><strong id="size"></strong></div>
+    <div><small>동일 .bst 텍스트 일치</small><strong id="exact"></strong></div>
+    <div><small>내장 양식 비교</small><strong id="csl"></strong></div>
+  </div>
+  <section class="controls">
+    <div class="bar">
+      <label for="style">양식 <select id="style"></select></label>
+      <label for="q">검색 <input id="q" type="search" placeholder="키, 제목, 저자, DOI"></label>
+      <label><input type="checkbox" id="only">차이만 보기</label>
+      <label><input type="checkbox" id="highlight" checked>차이 강조</label>
+      <label id="strictLabel"><input type="checkbox" id="strict">필드 보완 끄기</label>
+    </div>
+    <div id="info" class="meta"></div>
+    <details id="warnings"><summary></summary><pre></pre></details>
+    <details><summary>검사 방법과 범위</summary>
+      <p>LuaLaTeX로 조판한 PDF와 한글 중간본의 참고문헌을 인용 키로 연결했습니다. 두 문서의 정렬 순서는 각 열의 순번으로 표시합니다. HWP와 HWPX를 다시 열어 모든 본문 문단과 글자 서식 구간의 양 끝을 확인했습니다.</p>
+      <p>텍스트는 유니코드 NFC, 공백, PDF 합자와 줄이 나뉜 LaTeX 로고 및 위첨자 뒤 문장부호를 정리한 다음 비교합니다. 숫자형 .bst 여섯 종류는 목록 순서와 이탤릭·굵게 표시한 라틴 문자 및 숫자의 열도 검사합니다. 글꼴 이름과 한글의 인위적인 기울임, 여백, 문단 배치는 이 대조에 포함되지 않습니다.</p>
+      <p>오른쪽은 PDF에서 추출한 텍스트입니다. Chicago의 반복 저자 표시처럼 선으로 그린 기호는 추출 결과에서 사라질 수 있습니다. 원래 조판은 PDF 링크에서 볼 수 있습니다. 내장 CSL의 필드 보완을 끄면 해당 양식에서 선택한 정보만 남습니다.</p>
+      <p>차이 강조는 양쪽에서 순서가 일치하는 단어와 문장부호를 제외한 나머지를 색으로 표시합니다. 공백과 매우 긴 항목은 강조를 생략할 수 있습니다. 일치 여부는 전체 텍스트를 기준으로 판정합니다.</p>
+    </details>
+  </section>
+  <div class="count"><strong id="result" role="status"></strong><a id="pdf" target="_blank" rel="noopener">LaTeX PDF 열기 ↗</a></div>
+  <section id="rows"></section>
+  <footer id="hash"></footer>
+</main>
+<script id="data" type="application/json"><!--DATA--></script>
+<script>
+const data = JSON.parse(document.getElementById('data').textContent)
+const el = id => document.getElementById(id)
+const make = (tag, text, cls) => {
+  const n = document.createElement(tag)
+  if (text) n.textContent = text
+  if (cls) n.className = cls
+  return n
+}
+const sameStyle = data.cases.filter(c => c.bst).flatMap(c => c.rows)
+const native = data.cases.filter(c => !c.bst)
+el('source').textContent = data.source + '   ·   TXT, HWP, HWPX'
+el('size').textContent = data.count + '편'
+el('exact').textContent = sameStyle.filter(r => r.same).length + ' / ' + sameStyle.length
+el('csl').textContent = native.length + '종 · ' + native.length * data.count + '건'
+el('hash').textContent = '입력 SHA-256   ' + data.sha256
+for (const bst of [true, false]) {
+  const group = make('optgroup')
+  group.label = bst ? '동일한 BibTeX 양식' : '내장 CSL과 유사한 LaTeX 양식'
+  for (const [i, c] of data.cases.entries()) {
+    if (c.bst !== bst) continue
+    const option = make('option', c.label)
+    option.value = i
+    option.selected = c.label === 'IEEEtran.bst'
+    group.append(option)
+  }
+  el('style').append(group)
+}
+// Longest common subsequence of tokens. The comparison verdict is computed
+// independently, so unusual punctuation or a long reference cannot hide a failure.
+function differences(left, right) {
+  const tokens = text => {
+    const result = []
+    let at = 0
+    for (const word of text.match(/[\p{L}\p{M}\p{N}]+|\s+|[^\s]/gu) || []) {
+      const start = at
+      at += Array.from(word).length
+      if (word.trim()) result.push({word,start,end:at})
+    }
+    return result
+  }
+  const a = tokens(left), b = tokens(right)
+  if (a.length*b.length > 150000 || a.length+b.length > 1200) return []
+  const grid = Array.from({length:a.length+1},()=>new Uint16Array(b.length+1))
+  for (let i=1;i<=a.length;i++) for (let j=1;j<=b.length;j++) {
+    grid[i][j] = a[i-1].word === b[j-1].word
+      ? grid[i-1][j-1]+1 : Math.max(grid[i-1][j],grid[i][j-1])
+  }
+  let i=a.length, j=b.length
+  while (i && j) {
+    if (a[i-1].word === b[j-1].word) { a[--i].equal = true; b[--j].equal = true }
+    else if (grid[i-1][j] >= grid[i][j-1]) i--
+    else j--
+  }
+  return [a,b].map(words => {
+    const marks = new Uint8Array(words.at(-1)?.end || 0)
+    for (const token of words) if (!token.equal) marks.fill(1,token.start,token.end)
+    return marks
+  })
+}
+function styled(text, runs, marks=[]) {
+  const node = make('p'), chars = Array.from(text)
+  const formats = Array(chars.length)
+  for (const {start,end,props} of runs) formats.fill(props,start,end)
+  for (let at=0; at<chars.length;) {
+    let end = at+1
+    while (end<chars.length && formats[end]===formats[at] && marks[end]===marks[at]) end++
+    const props = formats[at] || {}
+    const span = make(marks[at]?'mark':'span', chars.slice(at,end).join(''))
+    if (props.italic) span.style.fontStyle = 'italic'
+    if (props.bold) span.style.fontWeight = 'bold'
+    if (props.underline) span.style.textDecoration = 'underline'
+    if (props.superscript || props.subscript) span.style.verticalAlign = props.superscript ? 'super' : 'sub'
+    node.append(span)
+    at = end
+  }
+  return node
+}
+const norm = s => s.normalize('NFC').replace(/\s+/gu,' ').trim().replace(/[ﬀﬁﬂﬃﬄ]/gu,m=>m.normalize('NFKC'))
+function render() {
+  const c = data.cases[el('style').value]
+  const query = norm(el('q').value).toLowerCase().split(' ')
+  el('strictLabel').style.display = c.bst ? 'none' : 'flex'
+  const strict = !c.bst && el('strict').checked
+  const name = ['apa','chicago','mla'].includes(c.latex) ? 'biblatex-' + c.latex : c.latex + '.bst'
+  el('info').textContent = c.bst
+    ? '동일한 ' + name + '를 사용했습니다. 텍스트, 순서, 이탤릭과 굵은 글자를 검사한 결과입니다.'
+    : '내장 ' + c.label + ' 양식과 ' + name + '의 비교입니다. 판본, 약어, 필드 선택, 구두점 차이도 표시합니다.'
+  el('pdf').href = c.latex + '.pdf'
+  const warnings = el('warnings')
+  warnings.hidden = !c.warnings.length
+  warnings.querySelector('summary').textContent = '서지 처리 경고와 확인 사항 ' + c.warnings.length + '건'
+  warnings.querySelector('pre').textContent = c.warnings.join('\n')
+  const fragment = document.createDocumentFragment()
+  let count = 0, matches = 0
+  for (const r of c.rows) {
+    const text = strict ? r.strict : r.text
+    const equal = strict ? norm(text) === r.latex : r.same
+    const ok = equal && (!c.bst || (r.fontsEqual && r.number === r.latexNumber))
+    const all = norm([r.key,text,r.latex].join(' ')).toLowerCase()
+    if (!query.every(q=>all.includes(q)) || (ok && el('only').checked)) continue
+    if (ok) matches++
+    count++
+    const article = make('article'), header = make('header'), cols = make('div','','two')
+    const status = ok ? (c.bst ? '검사 통과' : '텍스트 일치') : equal ? '서식 또는 순서 차이' : '텍스트 차이'
+    header.append(make('code',r.key), make('span',status,ok?'tag':'tag other'))
+    const left = make('div'), right = make('div')
+    const [a,b] = !equal && el('highlight').checked ? differences(text,r.latex) : []
+    left.append(make('h2','한글  ·  ' + r.number + '번째' + (strict ? '  ·  기본 CSL' : '')),styled(text,strict?[]:r.runs,a))
+    right.append(make('h2','PDF 텍스트  ·  ' + name + '  ·  ' + r.latexNumber + '번째'),styled(r.latex,[],b))
+    cols.append(left,right)
+    article.append(header,cols)
+    fragment.append(article)
+  }
+  el('rows').replaceChildren(count ? fragment : make('p','조건에 맞는 문헌이 없습니다.','empty'))
+  el('result').textContent = '표시 ' + count + '편   ·   ' + (c.bst ? '통과 ' : '텍스트 일치 ') + matches + '편'
+}
+for (const id of ['style','q','only','strict','highlight']) el(id).addEventListener('input', render)
+render()
+</script>
+</html>

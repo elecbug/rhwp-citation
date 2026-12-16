@@ -8,7 +8,7 @@ import { displayTitle, parseBib } from '../src/bibliography.ts'
 import { parseStyle, styleNames, styles, usesNumbering, type StylePair } from '../src/styles.ts'
 import { compileText, outputName, utf8 } from '../src/compiler.ts'
 import { compileHwp } from '../src/hwp.ts'
-import { normalizePath } from '../src/markers.ts'
+import { citeCommand, normalizePath } from '../src/markers.ts'
 
 const byId = (id: string) => document.getElementById(id)!
 const input = (id: string) => byId(id) as HTMLInputElement
@@ -96,7 +96,7 @@ function listBooks() {
     label.textContent = key
     detail.textContent = info
     btn.append(label, title ?? '제목 없음', detail)
-    const command = `\\cite{${key}}`
+    const command = citeCommand([key])
     btn.title = command
     btn.onclick = async () => {
       try {

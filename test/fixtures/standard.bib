@@ -1,0 +1,87 @@
+% Fictional data. One entry per standard BibTeX type, plus an alias and
+% a second contribution inheriting publication details from its parent.
+@string{pub = "Orchard Press"}
+@string{conf = "Proceedings of the " # "Typesetting Symposium"}
+
+@article{article-full,
+  author = {de Vries, Anne-Marie and M{\"u}ller, Bj{\"o}rn and O'Neil, III, John Patrick},
+  title = {Measuring {GPU} efficiency \& the cost of {Unicode}},
+  journal = {Journal of Text \& Data},
+  year = 2021, month = jan, volume = 17, number = 4, pages = {109--124},
+  doi = {10.5555/rhwp.2021.317}, issn = {1234-5678},
+  note = {Revised after review. See also \emph{Appendix A}}
+}
+@book{book-full,
+  editor = {Garc{\'i}a, Ana and van Rossum, Erik},
+  title = {The {XML} Handbook},
+  publisher = pub, address = {New York}, year = 2018,
+  edition = {Second}, series = {Text Processing}, volume = {2},
+  isbn = {978-3-16-148410-0}, note = {Expanded edition}
+}
+@booklet{booklet-full,
+  author = {{Research \& Teaching Group}},
+  title = {Getting started with {\LaTeX}},
+  howpublished = {Training booklet}, address = {Seoul},
+  year = {2017}, month = feb, note = {Includes exercises}
+}
+@inbook{inbook-full,
+  author = {Yun, Min}, title = {The Geometry of Books},
+  chapter = {3}, pages = {27--48}, publisher = pub, address = {London},
+  year = {2022}, edition = {Third}, note = {Illustrated}
+}
+@incollection{incollection-full,
+  author = {Smith, Jane and Doe, Alex},
+  title = {Searching the archives},
+  editor = {Kim, Jae}, booktitle = {Collected Essays on Libraries},
+  chapter = {8}, pages = {123--148}, publisher = pub, address = {Boston},
+  year = 2019, note = {With a \textbf{new} preface}
+}
+@inproceedings{presentation-full,
+  author = {Liu, Lei and Smith, Jane}, title = {Sorting names at scale},
+  booktitle = conf, pages = {51--59}, address = {Tokyo}, year = 2020,
+  month = dec, organization = {Text Society}, publisher = pub, note = {Invited talk}
+}
+@conference{conference-alias,
+  author = {Silva, Rosa}, title = {Digital preservation},
+  booktitle = {Document Exchange}, year = 2024, note = {Poster}
+}
+@manual{manual-full,
+  title = {Reference Manager User Manual}, organization = {Open Tools Society},
+  address = {Berlin}, edition = {Fourth}, year = {2023}, month = mar,
+  note = {Version 4.1}
+}
+@mastersthesis{masters-full,
+  author = {Taylor, Alex}, title = {Public archives in {Korea}},
+  school = {Example University}, type = {Master's thesis}, address = {Seoul}, year = {2016},
+  month = jun, note = {Department of Informatics}
+}
+@misc{misc-full,
+  author = {{Demo Laboratory}},
+  title = {Open \#1 dataset}, howpublished = {\url{https://example.org/data_v2?q=1&k=x}},
+  year = {2022}, note = {Coverage: 95\%; revision \textsuperscript{2}}
+}
+@phdthesis{phd-full,
+  author = {Fern{\'a}ndez, In{\'e}s}, title = {The structure of digital text},
+  school = {Institute of Research}, type = {PhD dissertation}, address = {Madrid}, year = 2015,
+  month = aug, note = {With supplementary materials}
+}
+@inproceedings{child,
+  author = {Anders, Ada}, title = {Text and type}, pages = {1--8},
+  crossref = {proceedings-full}, note = {Session 1}
+}
+@proceedings{proceedings-full,
+  editor = {Wong, Mei}, title = conf, booktitle = conf, year = {2020},
+  address = {Tokyo}, publisher = pub, organization = {Text Society},
+  month = dec, note = {Symposium edition}
+}
+@techreport{report-full,
+  author = {Thomas, Mira}, title = {An evaluation of indexing},
+  institution = {Institute for Data}, type = {Working Paper},
+  number = {TR-42}, address = {Paris}, year = {2026}, month = apr,
+  note = {Technical annex}
+}
+@unpublished{unpublished-full,
+  author = {Thomas, Mira}, title = {A follow-up evaluation},
+  year = 2026, month = may, note = {Manuscript in preparation},
+  addendum = {Version 2}
+}

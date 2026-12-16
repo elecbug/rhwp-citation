@@ -26,7 +26,8 @@ export function compileBody(body: string[][], readBib: ReadBib, style: StyleChoi
   const library = parseBib(bib)
   const citations = resolveCitations(commands, library)
   const classic = options?.bibtex?.bind(null, bib)
-  const { replacements, references: entries, unused } = formatCitations(citations, library, style, options, classic)
+  const { replacements, references: entries, referenceKeys, unused } =
+    formatCitations(citations, library, style, options, classic)
   const references = entries.map(entry => entry.text)
   const edits = citations.map((citation, i) => ({ ...citation, replacement: replacements[i].text }))
   const fontRuns: (FontRun & { section: number, paragraph: number })[] = []
@@ -54,7 +55,7 @@ export function compileBody(body: string[][], readBib: ReadBib, style: StyleChoi
       fontRuns.push({ ...run, section: marker.section, paragraph: marker.paragraph + i })
     }
   }
-  return { output, marker, edits, references, fontRuns, unused, library }
+  return { output, marker, edits, references, referenceKeys, fontRuns, unused, library }
 }
 
 export function compileText(text: string, readBib: ReadBib, style: StyleChoice = 'numeric',

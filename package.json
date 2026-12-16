@@ -18,8 +18,10 @@
     "cite": "node src/cli.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "desktop:build": "node desktop/build.mjs",
     "test": "node --test test/*.test.ts",
-    "test:bibtex": "node --test test/bibtex.integration.ts"
+    "test:bibtex": "node --test test/bibtex.integration.ts",
+    "test:latex": "node test/latex/audit.ts"
   },
   "dependencies": {
     "@citation-js/core": "0.9.0",

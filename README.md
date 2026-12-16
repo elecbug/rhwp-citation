@@ -50,6 +50,15 @@
 
 **재컴파일은 항상 명령이 있는 초고에서** 진행합니다. 중간본은 .bib 없이 읽고 편집할 수 있고, 중간본에서 따로 한 수정은 초고로 돌아가지 않습니다.
 
+## Windows에서 인용 키 바로 넣기
+
+[Windows용 검색 도우미](desktop/README.md)는 한글과 함께 실행하는 x64 프로그램입니다. `rhwp-cite-win64.zip`을 풀고 `rhwp-cite.exe`를 실행해 UTF-8 `.bib`을 한 번 선택하세요. 한글의 일반 본문에서 **Ctrl+Alt+C**를 누르고 저자, 제목, 연도, 키 또는 DOI를 검색한 다음 Enter를 누르면 `\cite{키}`가 들어갑니다.
+
+- **Ctrl+Space**로 여러 편을 순서대로 고릅니다. 한 편만 선택했을 때 **Ctrl+L**로 쪽 번호를 넣습니다.
+- **Ctrl+1**은 `\cite`, **Ctrl+2**는 키만, **Ctrl+3**은 `\references` 표지입니다. 표지의 파일 경로는 원고 폴더 기준입니다.
+- **Shift+Enter**로 복사만 할 수 있습니다. 자동 삽입은 한글(`Hwp.exe`)에서 단축키로 연 경우에만 시도합니다. [창 전환](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)이나 [권한 차이](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)로 자동 삽입이 안 되면 원하는 위치에서 Ctrl+V를 사용하세요. 이전 클립보드 내용은 대체됩니다.
+- **Esc**로 알림 영역에 숨기고 **Ctrl+Q**로 종료합니다. 도우미는 서지를 로컬에서 읽습니다. 중간본은 저장한 원고로 아래 CLI나 웹 미리보기에서 만듭니다.
+
 ## 바로 실행하기
 
 Node.js 22.18 이상에서 저장소 루트로 이동해 실행합니다. 예제 [HWP](examples/paper.hwp), [HWPX](examples/paper.hwpx), [TXT](examples/paper.txt), [서지 파일](examples/refs/paper.bib)이 포함되어 있습니다.
@@ -144,6 +153,7 @@ IEEE 예제의 학회 논문은 다음처럼 보입니다.
 
 - `note`, `addendum`, `howpublished`, `organization`, `school`, `institution`, 행사명·장소, 총서명·장·쪽, 출판 상태, 판본 버전과 논문 번호를 보완합니다.
 - `eprint`와 `archivePrefix`·`primaryClass`, DOI, URL, 열람일, ISBN, ISSN, PMID, PMCID도 확인합니다. 이미 인쇄된 값과 대조해 중복을 줄입니다. `@string`, `#` 연결과 `crossref`로 받은 정보도 처리합니다.
+- DOI나 URL에 ISBN·ISSN 문자열이 들어가더라도 출판 식별자는 독립적으로 보완합니다. 보고서·학위논문의 기본 장르는 읽을 수 있는 명칭으로 표시합니다. 저자나 편집자 목록 끝의 [`and others`](https://dk.archive.ubuntu.com/pub/pub/mirrors/ctan/biblio/bibtex/base/btxdoc.pdf#page=12)는 `et al.`로 처리합니다. 저자 전체를 아는 경우에는 모두 적어야 양식별 생략 규칙이 정확히 적용됩니다.
 - `note`는 공개됩니다. 개인 메모는 `annote` 등에 두세요. `annote`, `abstract`, `keywords`와 `file`은 자동으로 덧붙이지 않습니다. [BibTeXing의 필드 설명](https://mirrors.ibiblio.org/CTAN/biblio/bibtex/base/btxdoc.pdf#page=8)을 참고하세요.
 - 투고처가 정한 CSL 양식에서 생략한 항목을 보완하지 않으려면 `--strict-csl`을 지정합니다. 숫자형 본문이나 혼합 양식의 번호 규칙, `--fonting`과 압축 설정은 유지됩니다.
 
@@ -152,11 +162,14 @@ IEEE 예제의 학회 논문은 다음처럼 보입니다.
 투고처가 특정 고전 BibTeX 양식을 지정했다면 CLI의 `--bst`를 사용하세요. 이 옵션을 쓸 때만 `PATH`에서 실행할 수 있는 `bibtex`와 해당 양식 파일이 필요합니다. [BibTeX](https://ctan.org/pkg/bibtex)가 만든 `.bbl`의 문헌 순서와 필드 선택을 사용합니다. 별도의 서지 보완은 하지 않습니다.
 
 ~~~sh
+npm run cite -- examples/academic.hwp --style ieee --bst IEEEtran --fonting --compress-citations -o example.IEEEtran.hwp
 npm run cite -- examples/academic.hwp --style ieee --bst ieeetr --fonting --compress-citations -o example.ieeetr.hwp
 npm run cite -- examples/academic.hwpx --bst plain --fonting -o example.plain.hwpx
 ~~~
 
-`plain`과 `abbrv`는 문헌을 정렬하고, `unsrt`와 `ieeetr`은 첫 인용 순서를 따릅니다. 본문 번호와 인용 쪽은 최종 목록에 맞춰 다시 연결합니다. 이 모드에서는 `numeric`, `ieee`, `vancouver` 본문만 선택할 수 있고 `--bibliography-style`, `--strict-csl`은 함께 쓰지 않습니다. `ieeetr`과 기본 `--style ieee`는 서로 다른 양식입니다.
+`plain`과 `abbrv`는 문헌을 정렬하고 `unsrt`, `ieeetr`, [`IEEEtran`](https://ctan.org/pkg/ieeetran), [`vancouver`](https://ctan.org/pkg/vancouver)는 기본적으로 인용 순서를 따릅니다. 본문 번호와 인용 쪽, 목록 안의 교차 인용은 최종 번호에 맞춰 연결합니다. 이 모드에서는 `numeric`, `ieee`, `vancouver` 본문만 선택할 수 있고 `--bibliography-style`, `--strict-csl`은 함께 쓰지 않습니다.
+
+**투고용 템플릿이 `\bibliographystyle{IEEEtran}`이라면 `--style ieee --bst IEEEtran`을 선택하세요.** 고전 `ieeetr.bst`와 내장 IEEE CSL은 제목의 대소문자, DOI·URL, 주석과 구두점 처리가 다릅니다. BibTeX의 필드 경고는 터미널에 표시됩니다. 저자와 편집자가 다른 책의 한 장에는 `@incollection`에 `title`과 `booktitle`을 나눠 적고, 대소문자를 보존할 약어는 `{GPU}`처럼 중괄호로 보호하세요.
 
 `\emph`, `\textit`, `\textbf`, `\underline`, `\textsuperscript`, `\textsubscript`, 일반적인 악센트와 `\url` 등은 편집 가능한 글자로 변환합니다. 임의의 TeX 매크로 실행, 사용자 정의 `.bst`, Biber·[biblatex](https://ctan.org/pkg/biblatex)의 전체 기능, LaTeX의 글꼴·줄바꿈 재현은 지원하지 않습니다.
 
@@ -179,7 +192,7 @@ npm run --silent cite -- 원고.hwp --stdout
 | `--compress-citations` | 한 인용 안에서 연속된 번호 3개 이상을 범위로 묶기 |
 | `--no-compress-citations` | 번호를 개별 표시. 두 압축 옵션을 모두 생략하면 양식 기본값 사용 |
 | `--strict-csl` | `note` 등 양식이 출력하지 않은 필드의 자동 보완 끄기 |
-| `--bst` | 로컬 BibTeX의 `plain`, `unsrt`, `abbrv`, `ieeetr` 중 하나로 번호형 목록 작성 |
+| `--bst` | 로컬 BibTeX의 `plain`, `unsrt`, `abbrv`, `ieeetr`, `IEEEtran`, `vancouver` 중 하나로 번호형 목록 작성 |
 | `--list-styles` | 원고 없이 지원 양식과 예시 확인 |
 | `--check` | 파일을 쓰지 않고 컴파일과 검증까지 수행 |
 | `--stdout` | 표와 각주를 제외한 일반 본문을 평문으로 출력 |
@@ -225,6 +238,27 @@ npm run build
 ~~~
 
 `bibtex`와 네 가지 기본 `.bst` 파일이 설치된 환경에서는 `npm run test:bibtex`로 실제 BibTeX를 호출해 목록 순서, 쪽 인용과 한글 저장 결과를 추가 검증합니다.
+
+### LuaLaTeX로 대조하기
+
+~~~sh
+npm run test:latex
+npm run test:latex -- --bib .tmp/references.bib --out .tmp/latex-audit
+~~~
+
+[대조 테스트](test/latex/audit.ts)는 기본 예제와 [표준 문헌 유형](test/fixtures/standard.bib) 25편 또는 직접 고른 서지를 모두 조판합니다. 기본 출력 폴더는 `.tmp/latex-fixtures`이고, `--bib`을 사용하면 `.tmp/latex-audit`입니다. `index.html`에서 인용 키별 결과, 실제 PDF, 경고와 필드 보완 전후를 확인할 수 있습니다. 원본과 같은 폴더에 결과를 공개할 때는 서지 내용이 보고서에도 들어간다는 점을 유의하세요.
+
+같은 `.bst` 6종은 문헌 키와 순서, 본문 번호, 정규화한 PDF 텍스트, 라틴 문자·숫자의 기울임과 굵게 표시를 대조합니다. 내장 7종은 가장 가까운 LaTeX 양식과 나란히 표시합니다. 양식의 판본과 필드 선택 차이는 별도로 확인하세요. 두 경우 모두 HWP와 HWPX 중간본을 다시 읽어 본문과 글자 서식 구간을 검사합니다.
+
+이 테스트에서만 실제 LaTeX 문서를 실행하므로 신뢰하는 서지를 사용하세요. LuaLaTeX, BibTeX, Biber, Poppler(`pdftotext`, `pdftohtml`), Noto Serif CJK KR 글꼴이 필요합니다. TeX Live에 `luatexko`, `babel` 영어, `fontspec`, `geometry`, `url`, `csquotes`, `hyperref`, 위 6개 `.bst`, [harvard](https://ctan.org/pkg/harvard)의 `agsm`, [biblatex-apa](https://ctan.org/pkg/biblatex-apa), [biblatex-chicago](https://ctan.org/pkg/biblatex-chicago), [biblatex-mla](https://ctan.org/pkg/biblatex-mla)를 설치합니다.
+
+### Windows 도우미 빌드
+
+`npm ci` 후 `npm run desktop:build`를 실행합니다. Node.js, `tar`와 64비트 MinGW-w64의 `gcc`, `g++`, `windres`가 필요합니다. Linux에서는 기본적으로 `x86_64-w64-mingw32-` 접두사를 사용합니다. 다른 구성은 `MINGW_PREFIX`로 지정할 수 있습니다.
+
+[빌드 스크립트](desktop/build.mjs)가 첫 빌드에 [QuickJS](https://bellard.org/quickjs/) 소스를 다운로드하고 SHA-256을 확인합니다. CLI와 같은 BibTeX 파서 및 명령 생성 코드가 실행 파일에 들어갑니다. 배포본은 `desktop/out/rhwp-cite-win64.zip`이며, 실행 파일, 사용 설명서, 라이선스와 예제 서지를 포함합니다. 실행 시 인터넷과 별도 런타임이 필요 없습니다.
+
+### 코드 구성
 
 `src/markers.ts`에서 명령을 읽고 `src/bibtex.ts`에서 [Citation.js](https://github.com/citation-js/citation-js)로 서지를 해석합니다. `src/bibliography.ts`에서 [citeproc-js](https://citeproc-js.readthedocs.io/en/latest/running.html)로 본문과 목록을 계산합니다. [CSL 양식의 출처와 라이선스](styles/README.md)를 확인할 수 있습니다.
 
