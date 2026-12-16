@@ -2,7 +2,8 @@ import init, { HwpDocument } from '@rhwp/core'
 import wasm from '@rhwp/core/rhwp_bg.wasm?url'
 import exampleDraft from '../examples/paper.hwp?url'
 import exampleBib from '../examples/refs/paper.bib?url'
-import { parseBib, type Style } from '../src/bibliography.ts'
+import { parseBib } from '../src/bibliography.ts'
+import { parseStyle, styleNames, styles, usesNumbering, type StylePair } from '../src/styles.ts'
 import { compileText, outputName, utf8 } from '../src/compiler.ts'
 import { compileHwp } from '../src/hwp.ts'
 import { normalizePath } from '../src/markers.ts'
@@ -10,6 +11,24 @@ import { normalizePath } from '../src/markers.ts'
 const byId = (id: string) => document.getElementById(id)!
 const input = (id: string) => byId(id) as HTMLInputElement
 const preview = byId('preview')
+const citationStyle = byId('citationStyle') as HTMLSelectElement
+const bibliographyStyle = byId('bibliographyStyle') as HTMLSelectElement
+for (const name of styleNames) {
+  const { label, example } = styles[name]
+  citationStyle.add(new Option(`${label}  ${example}`, name))
+  bibliographyStyle.add(new Option(label, name))
+}
+
+function selectedStyles(): StylePair {
+  const citation = parseStyle(citationStyle.value)
+  const bibliography = parseStyle(bibliographyStyle.value || citation)
+  const pair = { citation, bibliography }
+  byId('orderHint').textContent = usesNumbering(pair)
+    ? '처음 인용한 순서대로 목록에 번호를 붙입니다.'
+    : `${styles[bibliography].label}의 정렬 규칙으로 목록을 만듭니다.`
+  return pair
+}
+
 const save = byId('save') as HTMLButtonElement
 const search = input('search')
 const notice = byId('notice')
@@ -31,7 +50,6 @@ type View = 'source' | 'compiled' | 'both' | 'text'
 let draft: LocalFile | undefined
 let bib: LocalFile | undefined
 let isDemo = false
-let style: Style = 'numeric'
 let view: View = 'compiled'
 let page = 0
 let generation = 0
@@ -147,6 +165,7 @@ function renderPages() {
 }
 
 function refresh() {
+  const style = selectedStyles()
   page = 0
   save.disabled = true
   compiled = undefined
@@ -243,17 +262,13 @@ document.ondrop = event => {
   event.preventDefault()
   if (event.dataTransfer?.files.length) void open([...event.dataTransfer.files])
 }
-for (const button of document.querySelectorAll<HTMLButtonElement>('.switch button')) {
+citationStyle.onchange = bibliographyStyle.onchange = refresh
+for (const button of document.querySelectorAll<HTMLButtonElement>('#views button')) {
   button.onclick = () => {
     for (const other of button.parentElement!.children) other.setAttribute('aria-pressed', String(other === button))
-    if (button.dataset.style) {
-      style = button.dataset.style as Style
-      refresh()
-    } else {
-      view = button.dataset.view as View
-      page = 0
-      render()
-    }
+    view = button.dataset.view as View
+    page = 0
+    render()
   }
 }
 byId('demo').onclick = loadDemo

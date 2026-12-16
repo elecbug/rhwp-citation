@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#csl-styles": {
+      "node": "./styles/node.ts",
+      "default": "./styles/browser.ts"
+    }
+  },
   "description": "HWP·HWPX 원고와 BibTeX를 결합하는 학술 문서 인용 도구",
   "license": "MIT",
   "engines": {

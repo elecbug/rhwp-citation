@@ -6,6 +6,7 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            { name: 'styles', test: /\.csl\?raw$/ },
             { name: 'citeproc', test: /node_modules[\\/]citeproc[\\/]/ },
             { name: 'rhwp', test: /node_modules[\\/]@rhwp[\\/]/ },
           ],

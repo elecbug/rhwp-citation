@@ -62,6 +62,38 @@ npm run cite -- examples/paper.hwpx --style apa
 
 첫 명령으로 의존성을 설치하고 나면 컴파일에 인터넷 연결이 필요 없습니다. 예제의 출력은 `examples/paper.compiled.hwp`와 `examples/paper.compiled.hwpx`입니다.
 
+### 본문 인용과 참고문헌 양식 고르기
+
+초고의 `\cite{키}`와 `\references{경로.bib}`는 그대로 두고 실행할 때 양식을 고릅니다. `--style`은 두 곳에 공통으로 적용됩니다. `--citation-style`과 `--bibliography-style`은 옵션 순서와 무관하게 지정한 쪽에 우선 적용됩니다. 공통 양식을 생략하면 `numeric`이 기본입니다.
+
+~~~sh
+# 사용 가능한 이름과 본문 예시 확인
+npm run --silent cite -- --list-styles
+
+# 본문과 참고문헌에 모두 IEEE 적용
+npm run cite -- examples/paper.hwp --style ieee -o paper.ieee.hwp
+
+# 본문은 IEEE, 참고문헌은 APA 7 형식으로 작성
+npm run cite -- examples/paper.hwpx --citation-style ieee --bibliography-style apa -o paper.ieee-apa.hwpx
+
+# APA 7을 기본으로 두고 본문만 Chicago 저자·연도형으로 변경
+npm run --silent cite -- examples/paper.txt --style apa --citation-style chicago --stdout
+~~~
+
+| 양식 이름 | 예제의 `\cite[12]{lee2025}` | 참고문헌 목록의 기본 형식 |
+| --- | --- | --- |
+| `numeric` | `[1, 12쪽]` | 기존 숫자형. 대괄호 번호와 Vancouver 서지 |
+| `ieee` | `[1, p. 12]` | IEEE. 대괄호 번호, 이름 머리글자와 성, 학술지 권·호·쪽 |
+| `vancouver` | `(1, p. 12)` | NLM/Vancouver. `1.` 형식의 번호와 축약형 서지 |
+| `apa` | `(Lee & Park, 2025, p. 12)` | APA 7판 |
+| `chicago` | `(Lee and Park 2025, 12)` | Chicago 18판 저자·연도형 |
+| `harvard` | `(Lee and Park, 2025, p. 12)` | Harvard, Cite Them Right 12판 |
+| `mla` | `(Lee and Park 12)` | MLA 9판 |
+
+표는 해당 문헌을 처음으로 인용한 경우입니다. IEEE로 예제 전체를 조판하면 복수 인용은 `[1], [3]`, 쪽 범위는 `[1, pp. 42–43]`이 됩니다. Vancouver는 쪽 지정을 보존하기 위해 이 도구에서 `p.`와 `pp.`를 덧붙입니다.
+
+**서로 다른 양식을 조합할 때** 본문과 목록 중 하나라도 번호를 쓰면 처음 인용한 순서대로 목록을 만듭니다. 목록 자체에 번호가 없으면 본문에 맞춰 `[1]` 또는 `1.`을 붙입니다. 양쪽 모두 번호가 없으면 목록 양식의 정렬을 따릅니다. 저자·연도형 본문의 `2024a`, `2024b` 구분은 같은 문헌의 목록에도 반영합니다. 혼합 양식은 투고처의 개별 규정에 맞출 때 유용합니다. 투고처가 IEEE 전체를 요구하면 `--style ieee`를 쓰세요.
+
 ### CLI
 
 ~~~sh
@@ -74,8 +106,10 @@ npm run --silent cite -- 원고.hwp --stdout
 
 | 옵션 | 동작 |
 | --- | --- |
-| `--style numeric` | 기본값. 본문 첫 인용 순으로 대괄호 번호를 매기고 Vancouver 기반 서지를 출력 |
-| `--style apa` | APA 기반 저자·연도 표기, 목록 정렬과 동년 논문 a/b 구분 |
+| `-s`, `--style` | 본문과 참고문헌에 공통으로 적용할 양식. 기본값 `numeric` |
+| `--citation-style` | 본문 인용만 지정 |
+| `--bibliography-style` | 참고문헌 목록만 지정 |
+| `--list-styles` | 원고 없이 지원 양식과 예시 확인 |
 | `--check` | 파일을 쓰지 않고 컴파일과 검증까지 수행 |
 | `--stdout` | 표와 각주를 제외한 일반 본문을 평문으로 출력 |
 | `-o`, `--output` | 초고와 같은 확장자로 중간본 경로 지정 |
@@ -91,6 +125,8 @@ npm run dev
 ~~~
 
 터미널에 표시된 로컬 주소를 엽니다. 초고와 .bib을 함께 끌어다 놓거나 각각 선택하세요. 브라우저는 원고에 적힌 경로로 로컬 파일에 접근할 수 없으므로 **직접 선택한 .bib의 파일명**을 확인합니다. 문헌을 검색하고 클릭하면 `\cite{키}`가 복사됩니다. 초고와 중간본을 비교한 뒤 **중간본 저장**을 누르세요. 파일은 브라우저 안에서 처리합니다.
+
+**본문 인용**을 선택하면 **참고문헌**도 기본적으로 같은 양식을 따릅니다. 참고문헌에서 양식을 직접 고르면 이후에는 본문을 바꿔도 해당 목록 양식이 유지됩니다. **본문과 동일**을 선택하면 다시 연동됩니다.
 
 ## 문법과 범위
 
@@ -115,4 +151,4 @@ npm test
 npm run build
 ~~~
 
-`src/markers.ts`에서 명령을 읽고, `src/bibliography.ts`에서 [Citation.js](https://github.com/citation-js/citation-js)와 [citeproc-js](https://citeproc-js.readthedocs.io/en/latest/running.html)로 인용과 목록을 함께 계산합니다. `src/compiler.ts`의 교체 계획을 `src/hwp.ts`가 한글 문서에 적용합니다. CLI와 브라우저가 이 코드를 공유합니다. 예제 파일은 `node examples/generate.ts`로 다시 만들 수 있습니다.
+`src/markers.ts`에서 명령을 읽고, `src/styles.ts`에서 선택한 두 양식을 확인합니다. `src/bibliography.ts`에서 [Citation.js](https://github.com/citation-js/citation-js)와 [citeproc-js](https://citeproc-js.readthedocs.io/en/latest/running.html)로 인용과 목록을 계산합니다. [CSL 양식의 출처와 라이선스](styles/README.md)를 확인할 수 있습니다. `src/compiler.ts`의 교체 계획을 `src/hwp.ts`가 한글 문서에 적용합니다. CLI와 브라우저가 이 코드를 공유합니다. 예제 파일은 `node examples/generate.ts`로 다시 만들 수 있습니다.

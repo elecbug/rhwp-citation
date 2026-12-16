@@ -53,6 +53,24 @@ for (const format of ['hwp', 'hwpx']) {
     }
   })
 
+  test(`${format} IEEE 본문과 APA 목록을 별도 문단으로 저장한다`, () => {
+    const src = readFileSync(new URL(`../examples/paper.${format}`, import.meta.url))
+    const plan = compileHwp(src, path => readFileSync(new URL(`../examples/${path}`, import.meta.url), 'utf8'),
+      { citation: 'ieee', bibliography: 'apa' })
+    const result = new HwpDocument(plan.bytes)
+    try {
+      const [body] = readBody(result)
+      assert.match(body[5], /\[1\], \[3\]/)
+      assert.match(body[8], /\[1, pp\. 42–43\]/)
+      assert.match(body[11], /^\[1\] 김연구\. \(2024b\)\. 한국어/)
+      assert.match(body[12], /^\[2\] 김연구\. \(2024a\)\. 논문/)
+      assert.match(body[13], /^\[3\] Lee, M\., & Park, J\. \(2025\)/)
+      assert.equal(body[15], '부록')
+    } finally {
+      result.free()
+    }
+  })
+
   test(`${format} 이모지, 혼합 서식, 표, 두 구역, 표지 다음 인용까지 보존한다`, () => {
     const doc = manuscript(['🪄한글 \\cite{b} 뒤쪽', '가운데', marker, '부록 \\cite{a}'])
     try {

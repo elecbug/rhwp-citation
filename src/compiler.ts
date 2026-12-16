@@ -1,4 +1,4 @@
-import { formatCitations, parseBib, resolveCitations, type Style } from './bibliography.ts'
+import { formatCitations, parseBib, resolveCitations, type StyleChoice } from './bibliography.ts'
 import { charCount, scan } from './markers.ts'
 
 export type ReadBib = (path: string) => string
@@ -16,7 +16,7 @@ export function outputName(name: string) {
 }
 
 // The same plan drives the text preview, the HWP edits and the round-trip check.
-export function compileBody(body: string[][], readBib: ReadBib, style: Style) {
+export function compileBody(body: string[][], readBib: ReadBib, style: StyleChoice) {
   const { citations: commands, marker } = scan(body)
   const library = parseBib(readBib(marker.path))
   const citations = resolveCitations(commands, library)
@@ -32,7 +32,7 @@ export function compileBody(body: string[][], readBib: ReadBib, style: Style) {
   return { output, marker, edits, references, unused, library }
 }
 
-export function compileText(text: string, readBib: ReadBib, style: Style = 'numeric') {
+export function compileText(text: string, readBib: ReadBib, style: StyleChoice = 'numeric') {
   const newline = text.match(/\r\n?|\n/)?.[0] ?? '\n'
   const plan = compileBody([text.split(/\r\n?|\n/)], readBib, style)
   const bytes = new TextEncoder().encode(plan.output[0].join(newline))

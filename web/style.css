@@ -46,8 +46,25 @@ section p { margin: 10px 0 24px }
 .switch { display: flex; gap: 2px; background: #eff2f0; padding: 3px; border-radius: 9px }
 .switch button { padding: 7px 16px; color: var(--gray); font-size: 13px; white-space: nowrap }
 .switch button[aria-pressed="true"] { background: white; color: var(--green); box-shadow: 0 1px 3px #263a2b25; font-weight: 700 }
-#styles { margin-top: 12px }
-#styles button { flex: 1; padding-inline: 6px }
+#styles {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+#styles select {
+  width: 100%;
+  padding: 8px;
+  color: var(--green);
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 7px;
+  font: inherit;
+  cursor: pointer;
+}
+#orderHint { grid-column: 1 / -1; line-height: 1.5 }
 #count { color: var(--green); margin-left: 3px }
 #search { width: 100%; background: #f5f7f6; padding: 10px 12px; border-radius: 7px; font-size: 13px; margin: 14px 0 5px }
 #entries button { display: block; width: 100%; padding: 14px 6px; text-align: left; line-height: 1.55; overflow-wrap: anywhere }

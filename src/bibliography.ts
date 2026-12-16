@@ -1,9 +1,14 @@
 import { plugins, type CSL } from '@citation-js/core'
 import '@citation-js/plugin-bibtex'
 import '@citation-js/plugin-csl'
+import * as bundled from '#csl-styles'
 import { positionLabel, validKey, type Citation } from './markers.ts'
+import { selectStyles, styles, usesNumbering, type Style, type StyleChoice, type StylePair } from './styles.ts'
 
-export type Style = 'numeric' | 'apa'
+export type { Style, StyleChoice, StylePair } from './styles.ts'
+
+const csl = plugins.config.get('@csl')
+for (const [name, xml] of Object.entries(bundled)) csl.styles.add(name, xml)
 
 export function parseBib(bib: string) {
   let entries: CSL[]
@@ -68,46 +73,102 @@ export function resolveCitations(citations: Citation[], library: Map<string, CSL
   return resolved
 }
 
-export function formatCitations(citations: Citation[], library: Map<string, CSL>, style: Style) {
-  const used = new Map<string, CSL>()
-  for (const { keys } of citations) {
-    for (const key of keys) used.set(key, library.get(key)!)
-  }
+type Cluster = {
+  citationID: string
+  citationItems: { id: string, locator?: string, label?: string }[]
+  properties: { noteIndex: number }
+}
 
-  // Register the entire manuscript together. Later citations can change earlier year suffixes.
-  const numeric = style === 'numeric'
-  const engine = plugins.config.get('@csl').engine([...used.values()], numeric ? 'vancouver' : 'apa', 'en-US', 'text')
+// Limit our dependency on citeproc-js internals to the year-suffix bridge.
+type Processor = {
+  rebuildProcessorState(clusters: Cluster[], format: 'text'): [string, number, string][]
+  updateItems(ids: string[], noSort: boolean): string[]
+  makeBibliography(): [{ entry_ids: string[][] }, string[]]
+  registry: { registry: Record<string, { disambig: { year_suffix: string | false } }> }
+}
+
+function processor(data: CSL[], style: Style): Processor {
+  return csl.engine(data, styles[style].csl, 'en-US', 'text')
+}
+
+function renderInline(engine: Processor, citations: Citation[], used: Map<string, CSL>, style: Style) {
+  const numbers = new Map([...used.keys()].map((key, i) => [key, i + 1]))
   const clusters = citations.map(({ keys, page }, i) => ({
     citationID: `cite-${i}`,
     citationItems: keys.map(key => ({
-      id: used.get(key)!.id,
+      id: String(used.get(key)!.id),
       ...(page && { locator: page, label: 'page' }),
     })),
     properties: { noteIndex: 0 },
   }))
-  const rendered: [string, number, string][] = engine.rebuildProcessorState(clusters, 'text')
-  const [meta, rows]: [{ entry_ids: string[][] }, string[]] = engine.makeBibliography()
-  const numbers = new Map(meta.entry_ids.map(([id], i) => [id, i + 1]))
-  if (rows.length !== used.size || numbers.size !== used.size ||
-      [...used.values()].some(item => !numbers.has(String(item.id)))) {
-    throw new Error('인용 목록과 참고문헌의 항목이 일치하지 않습니다.')
-  }
-
-  const replacements = citations.map((cite, i) => {
-    if (!numeric) return plainText(rendered[i][2])
-    const ids = cite.keys.map(key => numbers.get(String(used.get(key)!.id))!)
-    const locator = cite.page ? `, ${cite.page}쪽` : ''
-    return `[${ids.sort((a, b) => a - b).join(', ')}${locator}]`
+  // Resolve all clusters together, including citations that disambiguate earlier ones.
+  const rendered = engine.rebuildProcessorState(clusters, 'text')
+  return citations.map(({ keys, page }, i) => {
+    if (style === 'numeric') {
+      const ids = keys.map(key => numbers.get(key)!).sort((a, b) => a - b)
+      return `[${ids.join(', ')}${page ? `, ${page}쪽` : ''}]`
+    }
+    // The bundled Vancouver CSL omits locators. Keep the user's page explicit.
+    if (style === 'vancouver' && page) {
+      return `(${numbers.get(keys[0])}, ${page.includes('–') ? 'pp.' : 'p.'} ${page})`
+    }
+    return plainText(rendered[i][2])
   })
-  return {
-    replacements,
-    references: rows.map((row, i) => {
-      const text = plainText(row)
-      if (!numeric) return text
+}
+
+function renderList(inline: Processor, data: CSL[], pair: StylePair) {
+  const { citation, bibliography } = pair
+  const body = styles[citation]
+  const list = styles[bibliography]
+  const numbered = usesNumbering(pair)
+  const ids = data.map(item => String(item.id))
+  let engine = inline
+  if (body.csl !== list.csl) {
+    engine = processor(data, bibliography)
+    // Numeric labels must keep first-mention order even with an author-sorted style.
+    engine.updateItems(ids, numbered)
+    if (body.kind === 'author-date') {
+      // Transfer a/b by stable item ID, before CSL formats the date. A year may
+      // also occur in the title, DOI or page range, so never rewrite rendered text.
+      for (const id of ids) {
+        engine.registry.registry[id].disambig.year_suffix = inline.registry.registry[id].disambig.year_suffix
+      }
+    }
+  }
+  const [meta, rows] = engine.makeBibliography()
+  const order = meta.entry_ids.map(([id]) => id)
+  const included = new Set(order)
+  if (rows.length !== ids.length || included.size !== ids.length ||
+      ids.some((id, i) => !included.has(id) || (numbered && id !== order[i]))) {
+    throw new Error('인용 목록과 참고문헌의 항목 또는 번호가 일치하지 않습니다.')
+  }
+  return rows.map((row, i) => {
+    const text = plainText(row)
+    if (bibliography === 'numeric') {
       const prefix = `${i + 1}. `
       if (!text.startsWith(prefix)) throw new Error('참고문헌 번호가 일치하지 않습니다.')
       return `[${i + 1}] ${text.slice(prefix.length)}`
-    }),
+    }
+    if (numbered && list.kind !== 'number') {
+      const prefix = citation === 'vancouver' ? `${i + 1}.` : `[${i + 1}]`
+      return `${prefix} ${text}`
+    }
+    return text
+  })
+}
+
+export function formatCitations(citations: Citation[], library: Map<string, CSL>, choice: StyleChoice) {
+  const pair = selectStyles(choice)
+  const used = new Map<string, CSL>()
+  for (const { keys } of citations) {
+    for (const key of keys) used.set(key, library.get(key)!)
+  }
+  const data = [...used.values()]
+  const inline = processor(data, pair.citation)
+  const replacements = renderInline(inline, citations, used, pair.citation)
+  return {
+    replacements,
+    references: renderList(inline, data, pair),
     unused: [...library.keys()].filter(key => !used.has(key)),
   }
 }

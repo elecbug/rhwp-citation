@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "test", "examples", "web", "vite.config.ts"]
+  "include": ["src", "test", "examples", "web", "styles", "vite.config.ts"]
 }

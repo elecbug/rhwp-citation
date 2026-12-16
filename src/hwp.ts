@@ -1,5 +1,5 @@
 import { HwpDocument } from '@rhwp/core'
-import type { Style } from './bibliography.ts'
+import type { StyleChoice } from './styles.ts'
 import { compileBody, type ReadBib } from './compiler.ts'
 import { charCount, hasCommand, positionLabel, type Position } from './markers.ts'
 import { refreshPreview } from './preview.ts'
@@ -110,7 +110,7 @@ function exportChecked(doc: HwpDocument, output: string[][], format: string) {
   }
 }
 
-export function compileHwp(bytes: Uint8Array, readBib: ReadBib, style: Style = 'numeric') {
+export function compileHwp(bytes: Uint8Array, readBib: ReadBib, style: StyleChoice = 'numeric') {
   const doc = new HwpDocument(bytes)
   try {
     const format = doc.getSourceFormat()

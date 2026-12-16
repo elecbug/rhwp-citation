@@ -42,6 +42,32 @@ test('실행 폴더와 다른 초고 폴더에서 .bib을 찾아 변경된 문�
   assert.equal(readFileSync(manuscript, 'utf8'), draft)
 })
 
+test('원고 없이 지원 양식을 조회하고 각 옵션은 공통 양식보다 우선한다', t => {
+  const list = spawnSync(process.execPath, [cli, '--list-styles'], { encoding: 'utf8' })
+  assert.equal(list.status, 0)
+  for (const name of ['numeric', 'ieee', 'vancouver', 'apa', 'chicago', 'harvard', 'mla']) {
+    assert.match(list.stdout, new RegExp(`^${name}\\s`, 'm'))
+  }
+  const { run, output } = fixture(t)
+  const mixed = run('--citation-style', 'APA', '--style', 'ieee', '--stdout')
+  assert.equal(mixed.status, 0, mixed.stderr)
+  assert.match(mixed.stdout, /^원고 \(Kim, 2024\)\.\n참고문헌\n\[1\] M\. Kim, Example\./)
+  const reversed = run('-s', 'IEEE', '--bibliography-style', 'apa', '--stdout')
+  assert.equal(reversed.status, 0, reversed.stderr)
+  assert.match(reversed.stdout, /^원고 \[1\]\.\n참고문헌\n\[1\] Kim, M\. \(2024\)\. Example\./)
+  assert.equal(existsSync(output), false)
+})
+
+test('지원하지 않는 본문이나 목록 양식은 출력 파일을 만들지 않는다', t => {
+  const { run, output } = fixture(t)
+  for (const flag of ['--style', '--citation-style', '--bibliography-style']) {
+    const result = run(flag, 'constructor')
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /지원하지 않는 양식.*constructor.*ieee/)
+    assert.equal(existsSync(output), false)
+  }
+})
+
 test('오류가 있는 초고는 기존 중간본과 서지를 훼손하지 않는다', t => {
   const { run, output, bibliography, manuscript } = fixture(t)
   writeFileSync(output, '기존 중간본')
