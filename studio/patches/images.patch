@@ -1,0 +1,142 @@
+diff --git a/src/renderer/metafile_geometry.rs b/src/renderer/metafile_geometry.rs
+index c0fcc9ae..7c100c48 100644
+--- a/src/renderer/metafile_geometry.rs
++++ b/src/renderer/metafile_geometry.rs
+@@ -85,13 +85,19 @@ pub(crate) fn wmf_natural_extent_hu(data: &[u8]) -> Option<(u32, u32)> {
+ /// WMF 변환기의 width/height도 이 viewport와 같으므로 Canvas source rect와
+ /// 중첩 SVG의 source rect가 같은 좌표계를 소비한다.
+ pub(crate) fn svg_viewport(data: &[u8]) -> Option<(f64, f64)> {
+-    let xml = roxmltree::Document::parse(std::str::from_utf8(data).ok()?).ok()?;
+-    let root = xml.root_element();
+-    if root.tag_name().name() != "svg" {
+-        return None;
+-    }
+-    let values = root
+-        .attribute("viewBox")?
++    // 그림 생성기가 저장한 XML 선언과 DOCTYPE은 건너뛰되 외부 DTD를 읽지 않는다.
++    let mut reader = quick_xml::Reader::from_reader(data);
++    let root = loop {
++        use quick_xml::events::Event;
++        match reader.read_event().ok()? {
++            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "svg" => break e,
++            Event::Decl(_) | Event::DocType(_) | Event::Comment(_) | Event::PI(_) => {}
++            Event::Text(t) if t.as_ref().trim().is_empty() => {}
++            _ => return None,
++        }
++    };
++    let attr = root.try_get_attribute("viewBox").ok()??;
++    let values = attr.value
+         .split(|c: char| c.is_ascii_whitespace() || c == ',')
+         .filter(|s| !s.is_empty())
+         .map(str::parse::<f64>)
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 9ca0d79d..c8c86c92 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -622,6 +622,8 @@ pub struct WebCanvasRenderer {
+     strict_glyph_outline_replay: bool,
+     outline_replay: outline_selection::OutlineReplay,
+     outline_replay_failed: bool,
++    /// 첫 표시에서 아직 디코딩 중이어서 다시 그려야 하는 그림.
++    pub(crate) pending_images: Vec<HtmlImageElement>,
+     /// Encoded image resources needed to complete this worker paint.
+     browser_images: std::collections::BTreeMap<u64, (&'static str, Vec<u8>, String)>,
+ }
+@@ -679,6 +681,7 @@ impl WebCanvasRenderer {
+             strict_glyph_outline_replay: false,
+             outline_replay: outline_selection::OutlineReplay::default(),
+             outline_replay_failed: false,
++            pending_images: Vec::new(),
+             browser_images: Default::default(),
+         })
+     }
+@@ -3767,7 +3770,9 @@ impl WebCanvasRenderer {
+         }
+
+         if let Some(img) = browser_image(data, key) {
+-            if img.complete() && img.natural_width() > 0 {
++            if !img.complete() {
++                self.pending_images.push(img);
++            } else if img.natural_width() > 0 {
+                 let _quality = image_reduction::ReductionQuality::for_source_window(
+                     &self.ctx,
+                     f64::from(img.natural_width()),
+@@ -4027,7 +4032,9 @@ impl WebCanvasRenderer {
+         }
+
+         if let Some(img) = browser_image(data, key) {
+-            if img.complete() && img.natural_width() > 0 {
++            if !img.complete() {
++                self.pending_images.push(img);
++            } else if img.natural_width() > 0 {
+                 let _coverage = image_coverage::DestinationCoverage::for_print(
+                     &self.ctx,
+                     (dx, dy, dw, dh),
+@@ -4872,8 +4879,10 @@ impl WebCanvasRenderer {
+     ) {
+         let source = image_cache::Source::new(data);
+         let mode = fill_mode.unwrap_or(ImageFillMode::FitToSize);
+-        let is_wmf = detect_image_mime_type(data) == "image/x-wmf";
+-        let image_size = if is_wmf {
++        let mime = detect_image_mime_type(data);
++        let is_wmf = mime == "image/x-wmf";
++        let vector = mime == "image/svg+xml";
++        let image_size = if is_wmf || vector {
+             // 실제 표시되는 SVG와 동일한 viewport를 source rect에 사용한다.
+             // 로드된 이미지가 있으면 변환을 반복하지 않는다.
+             let cached = IMAGE_CACHE
+@@ -4887,17 +4896,15 @@ impl WebCanvasRenderer {
+                     )
+                 })
+                 .or_else(|| {
+-                    crate::renderer::svg::convert_wmf_to_svg(data)
+-                        .and_then(|svg| super::metafile_geometry::svg_viewport(&svg))
++                    if vector {
++                        super::metafile_geometry::svg_viewport(data)
++                    } else {
++                        crate::renderer::svg::convert_wmf_to_svg(data)
++                            .and_then(|svg| super::metafile_geometry::svg_viewport(&svg))
++                    }
+                 })
+         } else {
+-            parse_image_dimensions_canvas(data)
+-                .map(|(w, h)| (f64::from(w), f64::from(h)))
+-                .or_else(|| {
+-                    (detect_image_mime_type(data) == "image/svg+xml")
+-                        .then(|| super::metafile_geometry::svg_viewport(data))
+-                        .flatten()
+-                })
++            parse_image_dimensions_canvas(data).map(|(w, h)| (f64::from(w), f64::from(h)))
+         };
+         let original_size_hu = if is_wmf {
+             super::metafile_geometry::wmf_crop_reference(original_size_hu, Some(data), crop)
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index a03ee925..3001126d 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -1513,6 +1513,17 @@ impl HwpDocument {
+         canvas: &HtmlCanvasElement,
+         scale: f64,
+     ) -> Result<(), JsValue> {
++        self.render_page_to_canvas_with_images(page_num, canvas, scale).map(drop)
++    }
++
++    /// 이 쪽을 그릴 때 디코딩이 끝나지 않은 브라우저 이미지들.
++    #[wasm_bindgen(js_name = renderPageToCanvasWithImages)]
++    pub fn render_page_to_canvas_with_images(
++        &self,
++        page_num: u32,
++        canvas: &HtmlCanvasElement,
++        scale: f64,
++    ) -> Result<Vec<web_sys::HtmlImageElement>, JsValue> {
+         use crate::renderer::layer_renderer::LayerRenderer;
+         use crate::renderer::web_canvas::WebCanvasRenderer;
+
+@@ -1542,6 +1553,6 @@ impl HwpDocument {
+                     .take_browser_images()
+                     .unwrap_or_else(|| error.into()));
+             }
+-            Ok(())
++            Ok(renderer.pending_images)
+         })
+     }

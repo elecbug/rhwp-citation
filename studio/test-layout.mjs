@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createCanvas } from '@napi-rs/canvas'
 import { HwpDocument } from '@rhwp/core'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { readBody } from '../src/hwp.ts'
 import { core } from './engine.mjs'
 
@@ -44,6 +45,160 @@ function checkScripts(doc) {
   for (const [index, expected] of equations.entries()) {
     const props = JSON.parse(doc.getEquationProperties(0, index + 1, 0, 0xffffffff, 0xffffffff))
     assert.deepEqual([props.script, props.fontName], expected)
+  }
+}
+
+// Plot generators often include a DOCTYPE and use pt for the viewport. Only
+// the blue lower half is visible in the document. Read the first paint without
+// zooming or scrolling to trigger another render.
+async function checkCroppedPlot({ page, dir, select, click, ready }, format) {
+  const name = `그래프-자르기.${format}`
+  const file = join(dir, name)
+  const plot = Buffer.from(`<?xml version="1.0"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" width="120pt" height="240pt" viewBox="0 0 120 240">
+  <rect width="120" height="120" fill="red"/>
+  <rect y="120" width="120" height="120" fill="blue"/>
+  <desc>${format}</desc>
+</svg>`)
+  writeFileSync(file, fixture(format, doc => {
+    doc.insertText(0, 0, 0, '그래프 \\cite{lee2025}')
+    doc.insertParagraph(0, 1)
+    const { controlIdx } = JSON.parse(doc.insertPicture(0, 1, 0, '', plot, 12000, 24000, 160, 320, 'svg', '그래프'))
+    doc.setPictureProperties(0, 1, controlIdx, JSON.stringify({ treatAsChar: true, height: 12000, cropTop: 12000 }))
+    return 2
+  }))
+  await select('open', file)
+  await click('#cit-open')
+  await page.waitForFunction(name => document.getElementById('cit-name').innerText === name, name)
+  await ready('참고문헌 1편')
+  const colors = await page.waitForFunction(() => {
+    const canvas = document.querySelector('#cit-pages canvas')
+    if (!canvas?.width) return false
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+    let red = 0
+    let blue = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 1] > 32) continue
+      if (data[i] > 220 && data[i + 2] < 32) red++
+      if (data[i + 2] > 220 && data[i] < 32) blue++
+    }
+    return blue > 10000 && { red, blue }
+  })
+  const { red, blue } = await colors.jsonValue()
+  await colors.dispose()
+  assert.ok(red < blue * 0.01, `${format}에서 잘라낸 그래프 윗부분이 보임`)
+}
+
+// A stored paragraph continues in column 2 above a picture spanning both
+// columns. The released producer writes uninterrupted y positions, so encode
+// the same line reset that Hancom stores at a column break.
+function checkSavedColumns(engine) {
+  const doc = HwpDocument.createEmpty()
+  let zip
+  try {
+    doc.createBlankDocument()
+    doc.setColumnDef(0, 2, 0, 1, 1500)
+    doc.insertText(0, 0, 0, 'Title')
+    doc.insertParagraph(0, 1)
+    doc.insertText(0, 1, 0, '가나다라마바사아자차카타파하가나다라마바'.repeat(4))
+    const def = JSON.parse(doc.getPageDef(0))
+    const width = def.width - def.marginLeft - def.marginRight
+    const height = def.height - def.marginTop - def.marginBottom - def.marginHeader - def.marginFooter
+    const image = createCanvas(8, 8)
+    image.getContext('2d').fillRect(0, 0, 8, 8)
+    const png = image.toBuffer('image/png')
+    const { controlIdx } = JSON.parse(doc.insertPicture(0, 1, 0, '', png, width, height - 4800, 8, 8, 'png', '그림'))
+    doc.setPictureProperties(0, 1, controlIdx, JSON.stringify({
+      treatAsChar: false, textWrap: 'TopAndBottom', vertRelTo: 'Para', horzRelTo: 'Page', vertOffset: 3200,
+    }))
+    doc.insertParagraph(0, 2)
+    doc.insertText(0, 2, 0, 'Tail')
+    zip = unzipSync(doc.exportHwpx())
+  } finally {
+    doc.free()
+  }
+  const key = 'Contents/section0.xml'
+  zip[key] = strToU8(strFromU8(zip[key]).replace(/vertpos="(\d+)"/g, (attr, y) =>
+    Number(y) < 4800 ? attr : 'vertpos="' + (Number(y) - 4800) + '"'))
+  const hwpx = zipSync(zip)
+  const producer = new HwpDocument(hwpx)
+  const hwp = producer.exportHwp()
+  producer.free()
+  function check(paper) {
+    assert.equal(paper.pageCount(), 1, '다단 그림이 본문을 다음 쪽으로 밀어냄')
+    const tree = JSON.parse(paper.getPageRenderTree(0))
+    const body = tree.children.find(n => n.type === 'Body')
+    const columns = body.children.filter(n => n.type === 'Column')
+    const lines = columns.map(c => c.children.filter(n => n.type === 'TextLine'))
+    assert.deepEqual(lines.map(col => col.map(n => n.pi)), [[0, 1, 1], [1, 1, 2]])
+    const images = columns.flatMap(c => c.children.filter(n => n.type === 'Image'))
+    assert.equal(images.length, 1)
+    const box = images[0].bbox
+    assert.ok(Math.abs(box.y + box.h - body.bbox.y - body.bbox.h) < 0.5)
+    assert.ok(lines.flat().every(n => n.bbox.y + n.bbox.h <= box.y + 0.5))
+    const text = lines.flat().flatMap(n => n.children ?? []).map(n => n.text ?? '').join('')
+    assert.equal(text, readBody(paper)[0].join(''))
+  }
+  // A longer title can move the picture to the next page. When the owner or
+  // the following paragraph grows, only the excess lines should move over.
+  function checkGrowth(paper, paragraph) {
+    if (paragraph !== 0) assert.equal(paper.pageCount(), 2)
+    const lines = []
+    let imageCount = 0
+    for (let i = 0; i < paper.pageCount(); i++) {
+      const tree = JSON.parse(paper.getPageRenderTree(i))
+      const body = tree.children.find(n => n.type === 'Body')
+      const items = body.children.filter(n => n.type === 'Column').flatMap(n => n.children ?? [])
+      const images = items.filter(n => n.type === 'Image')
+      imageCount += images.length
+      if (paragraph !== 0) assert.equal(images.length, i === 0 ? 1 : 0)
+      assert.ok(images.every(n => n.bbox.y >= body.bbox.y - 0.5 &&
+        n.bbox.y + n.bbox.h <= body.bbox.y + body.bbox.h + 0.5))
+      const limit = images[0]?.bbox.y ?? body.bbox.y + body.bbox.h
+      const rows = items.filter(n => n.type === 'TextLine')
+      assert.ok(rows.length && rows.every(n => n.bbox.y >= body.bbox.y - 0.5 &&
+        n.bbox.y + n.bbox.h <= limit + 0.5), '추가한 본문이 그림 또는 쪽 여백과 겹침')
+      lines.push(...rows)
+    }
+    assert.equal(imageCount, 1)
+    const text = lines.flatMap(n => n.children ?? []).map(n => n.text ?? '').join('')
+    assert.equal(text, readBody(paper)[0].join(''))
+  }
+  for (const bytes of [hwp, hwpx]) {
+    const paper = new engine.HwpDocument(bytes)
+    try {
+      check(paper)
+      paper.insertText(0, 2, 0, 'A')
+      check(paper)
+      paper.insertText(0, 1, 3, 'B')
+      check(paper)
+      const reopened = new engine.HwpDocument(bytes === hwp ? paper.exportHwp() : paper.exportHwpx())
+      try {
+        check(reopened)
+        assert.deepEqual(readBody(reopened), readBody(paper))
+      } finally {
+        reopened.free()
+      }
+    } finally {
+      paper.free()
+    }
+    for (const paragraph of [0, 1, 2]) {
+      const draft = new engine.HwpDocument(bytes)
+      try {
+        draft.insertText(0, paragraph, 0, '가'.repeat(37))
+        checkGrowth(draft, paragraph)
+        const reopened = new engine.HwpDocument(bytes === hwp ? draft.exportHwp() : draft.exportHwpx())
+        try {
+          checkGrowth(reopened, paragraph)
+          assert.deepEqual(readBody(reopened), readBody(draft))
+        } finally {
+          reopened.free()
+        }
+      } finally {
+        draft.free()
+      }
+    }
   }
 }
 
@@ -173,6 +328,7 @@ export async function testLayout({ page, directory, dir, select, click, ready, s
   assert.ok(module.equals(readFileSync(join(core, 'rhwp_bg.wasm'))))
   const engine = await import(pathToFileURL(join(core, 'rhwp.js')).href)
   engine.initSync({ module })
+  checkSavedColumns(engine)
 
   // Observe what Chromium actually draws, including private-use characters.
   await page.evaluate(() => {
@@ -192,6 +348,7 @@ export async function testLayout({ page, directory, dir, select, click, ready, s
   })
 
   for (const format of ['hwp', 'hwpx']) {
+    await checkCroppedPlot({ page, dir, select, click, ready }, format)
     for (const [i, config] of [null, ...cases].entries()) {
       const name = `조판-${i}.${format}`
       const source = join(dir, name)

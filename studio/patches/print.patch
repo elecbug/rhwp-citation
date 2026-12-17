@@ -1,0 +1,16 @@
+diff --git a/rhwp-studio/src/command/print-pages.ts b/rhwp-studio/src/command/print-pages.ts
+index 6f27c903..a8769c81 100644
+--- a/rhwp-studio/src/command/print-pages.ts
++++ b/rhwp-studio/src/command/print-pages.ts
+@@ -200,6 +200,10 @@ ${pageSizeRules}
+     color: #e2e8f0;
+   }
+ }
+-@media print { .print-preview-bar { display: none !important; } }
++@media print {
++  .print-preview-bar { display: none !important; }
++  /* Chromium은 crispEdges를 폭 0인 반투명 PDF 선으로 바꾼다. 원본 선폭을 유지한다. */
++  .page svg line[shape-rendering="crispEdges"] { shape-rendering: auto; }
++}
+ `;
+ }

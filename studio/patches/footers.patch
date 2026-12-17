@@ -1,0 +1,116 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 1cc58590..cb6e7894 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -6800,62 +6800,10 @@ impl DocumentCore {
+             // 규칙은 pagination 과 같은 `ActiveHeaderFooter` 를 쓴다 — 같은 규칙의 사본을
+             // 여기에 따로 두면 홀짝만 보고 구체성을 놓친다 (#3234).
+             {
+-                use crate::model::header_footer::HeaderFooterApply as HFA;
+                 use crate::renderer::pagination::{ActiveHeaderFooter, PageItem};
+-
+-                let mut entries: Vec<(usize, HeaderFooterRef, bool, HFA)> = Vec::new();
+-                for (pi, para) in section.paragraphs.iter().enumerate() {
+-                    for (ci, ctrl) in para.controls.iter().enumerate() {
+-                        match ctrl {
+-                            Control::Header(h) => {
+-                                storage.push(
+-                                    &mut entries,
+-                                    (
+-                                        pi,
+-                                        HeaderFooterRef {
+-                                            para_index: pi,
+-                                            control_index: ci,
+-                                            source_section_index: idx,
+-                                            table_path: Vec::new(),
+-                                        },
+-                                        true,
+-                                        h.apply_to,
+-                                    ),
+-                                )?;
+-                            }
+-                            Control::Footer(f) => {
+-                                storage.push(
+-                                    &mut entries,
+-                                    (
+-                                        pi,
+-                                        HeaderFooterRef {
+-                                            para_index: pi,
+-                                            control_index: ci,
+-                                            source_section_index: idx,
+-                                            table_path: Vec::new(),
+-                                        },
+-                                        false,
+-                                        f.apply_to,
+-                                    ),
+-                                )?;
+-                            }
+-                            // 표 셀 안에 중첩 정의된 머리말/꼬리말도 수집한다. (수능 수학
+-                            // 선택과목 소책자의 4쪽 머리말이 제목표 셀 안에 있는 사례 — 이게
+-                            // 없으면 4쪽 쪽번호가 2쪽 머리말로 대체돼 잘못 표시된다.)
+-                            Control::Table(table) => {
+-                                crate::renderer::pagination::collect_nested_header_footer_controls(
+-                                    table,
+-                                    pi,
+-                                    idx,
+-                                    ci,
+-                                    &[],
+-                                    &mut entries,
+-                                );
+-                            }
+-                            _ => {}
+-                        }
+-                    }
+-                }
++                let (entries, _) = crate::renderer::pagination::collect_header_footer_controls_with_storage(
++                    &section.paragraphs, idx, storage,
++                )?;
+                 let has_header = entries.iter().any(|(_, _, is_header, _)| *is_header);
+                 let has_footer = entries.iter().any(|(_, _, is_header, _)| !*is_header);
+
+diff --git a/src/renderer/pagination.rs b/src/renderer/pagination.rs
+index 1b345094..3188099c 100644
+--- a/src/renderer/pagination.rs
++++ b/src/renderer/pagination.rs
+@@ -694,6 +694,31 @@ pub(crate) fn header_footer_carried_hosts_with_storage<S: crate::storage::Storag
+     Ok(carried)
+ }
+
++// HWP5에서 다시 삽입한 쪽 번호와 예전 홀짝 꼬리말이 한 문단에 남기도 한다.
++// 원래 홀짝별 머리말·꼬리말의 우선순위(#3234)는 보존한다. 이전 레코드의
++// 식별자가 0이고, 내용이 번호 하나뿐이며, 뒤에 새 양쪽 쪽 번호가 있을 때만
++// 예전 번호를 무시한다. HWPX 및 일반 꼬리말에는 적용하지 않는다.
++fn superseded_page_footer(
++    footer: &crate::model::header_footer::Footer,
++    later: &[Control],
++) -> bool {
++    use crate::model::control::AutoNumberType;
++    let page_number = |para: &Paragraph| {
++        para.text.trim().is_empty()
++            && matches!(para.controls.as_slice(), [Control::AutoNumber(n)]
++                if n.number_type == AutoNumberType::Page)
++    };
++    let [old] = footer.paragraphs.as_slice() else { return false };
++    footer.apply_to != HeaderFooterApply::Both
++        && footer.raw_ctrl_extra == [0; 4]
++        && (page_number(old)
++            || (old.controls.is_empty() && old.text.trim().parse::<u16>().is_ok()))
++        && later.iter().any(|ctrl| matches!(ctrl, Control::Footer(new)
++            if new.apply_to == HeaderFooterApply::Both
++                && new.raw_ctrl_extra.len() == 4 && new.raw_ctrl_extra != [0; 4]
++                && matches!(new.paragraphs.as_slice(), [para] if page_number(para))))
++}
++
+ /// 머리말/꼬리말/쪽 번호 위치 컨트롤 수집
+ pub(crate) fn collect_header_footer_controls_with_storage<S: crate::storage::Storage>(
+     paragraphs: &[Paragraph],
+@@ -721,6 +746,9 @@ pub(crate) fn collect_header_footer_controls_with_storage<S: crate::storage::Sto
+                     storage.push(&mut hf_entries, (pi, r, true, h.apply_to))?;
+                 }
+                 Control::Footer(f) => {
++                    if superseded_page_footer(f, &para.controls[ci + 1..]) {
++                        continue;
++                    }
+                     let r = HeaderFooterRef {
+                         para_index: pi,
+                         control_index: ci,

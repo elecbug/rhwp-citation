@@ -1,0 +1,201 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 820fa801..c8df1cf6 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -2186,16 +2186,58 @@ impl DocumentCore {
+         )
+     }
+
++    // 한글의 단 경계와 그림 자리는 줄의 수직 위치에 들어 있다. 본문 편집이
++    // 글자 시작점만 바꾼 경우라면 그 경계를 유지하고 다음 문단으로 밀지 않는다.
++    fn stored_column_rows(&self, section: usize, para: usize) -> Option<Vec<LineSeg>> {
++        let ps = &self.document.sections[section].paragraphs;
++        let p = ps.get(para)?;
++        let profile = self.effective_layout_profile();
++        if !(profile.hwp5_stored_pagination_layout() || profile.hwpx_stored_layout())
++            || p.line_segs.is_empty()
++            || p.text.trim().is_empty()
++            || p.stored_text_partition_is_dirty()
++            || p.cell_format_vpos_dirty
++            || p.controls.iter().any(|c| match c {
++                Control::Picture(_) | Control::Equation(_) => false,
++                // 단 중간의 떠 있는 표는 기존 조판기가 표와 본문 사이의 간격을 계산한다.
++                Control::Table(_) => p.line_segs[0].vertical_pos != 0,
++                _ => true,
++            })
++            || p.line_segs.iter().any(|l| {
++                l.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++                    || l.column_start != 0
++                    || l.segment_width <= 0
++                    || l.vertical_pos < 0
++                    || l.line_height <= 0
++                    || l.line_spacing < 0
++            })
++        {
++            return None;
++        }
++        let def = Self::find_column_def_for_paragraph(ps, para);
++        (def.column_count > 1 && def.same_width).then(|| p.line_segs.clone())
++    }
++
+     fn reflow_body_edit_vpos(
+         &mut self,
+         section_idx: usize,
+         para_idx: usize,
+         stored_end: Option<i32>,
+         retained_origin: Option<i32>,
++        column_rows: Option<&[LineSeg]>,
+     ) {
+         use crate::renderer::composer::{recalculate_section_vpos_with_start, SectionReflowStart};
+
+         self.reflow_paragraph(section_idx, para_idx);
++        if let Some(source) = column_rows.filter(|_| retained_origin.is_none()) {
++            let p = &mut self.document.sections[section_idx].paragraphs[para_idx];
++            if let Some(positions) = stored_vertical_frame::edited_column_positions(source, p) {
++                for (line, y) in p.line_segs.iter_mut().zip(positions) {
++                    line.vertical_pos = y;
++                }
++                return;
++            }
++        }
+         let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
+         recalculate_section_vpos_with_start(
+             &mut self.document.sections[section_idx].paragraphs,
+@@ -2223,8 +2265,19 @@ impl DocumentCore {
+         apply: &dyn Fn(&mut Paragraph),
+     ) -> Result<Option<u32>, HwpError> {
+         let retained_origin = self.terminal_float_edit_origin(section_idx, para_idx);
+-        let picture_band_applied =
+-            self.apply_body_edit_through_picture_band(section_idx, para_idx, apply)?;
++        let column_rows = self.stored_column_rows(section_idx, para_idx);
++        // 그림을 피해 원래 다음 단으로 넘어가는 줄을 같은 단의 연속된
++        // 어울림 상자에 다시 넣으면 그림 아래에서 본문 높이를 중복 계산한다.
++        let split_wrap = column_rows.as_ref().is_some_and(|rows| {
++            rows.windows(2).any(|pair| pair[1].vertical_pos == 0 && pair[0].vertical_pos > 0)
++                && self.document.sections[section_idx].paragraphs[para_idx].controls.iter().any(|c| {
++                    matches!(c, Control::Picture(pic)
++                        if pic.common.text_wrap == TextWrap::Square && !pic.common.treat_as_char
++                            && pic.common.width >= (rows[0].segment_width as u32).saturating_mul(9) / 10)
++                })
++        });
++        let picture_band_applied = !split_wrap
++            && self.apply_body_edit_through_picture_band(section_idx, para_idx, apply)?;
+
+         if !picture_band_applied {
+             let checkpoint_profile = self.viewport_layout.as_ref().and_then(|_| {
+@@ -2255,6 +2308,7 @@ impl DocumentCore {
+                 para_idx,
+                 stored_end_for_reset,
+                 retained_origin,
++                column_rows.as_deref(),
+             );
+             if let Some(page) = local_page
+                 .filter(|_| retained_origin.is_none())
+@@ -2303,6 +2357,7 @@ impl DocumentCore {
+                     para_idx,
+                     stored_end_for_reset,
+                     retained_origin,
++                    column_rows.as_deref(),
+                 );
+                 self.recompose_paragraph(section_idx, para_idx);
+                 self.paginate_if_needed();
+@@ -2339,9 +2394,34 @@ impl DocumentCore {
+         // 본문: 열 상자를 그대로 넘긴다. 이 자리가 대화형 편집의 관문이고,
+         // 종전에 두 끝점을 버려 `column_start=0` 을 발행했던 지점이다.
+         let column_width = col_area.width;
++        let mut frame = ParagraphBox::body_for_style(column_width, para_style, self.dpi);
++        // 단 한쪽을 차지한 그림 옆에 모든 줄이 같은 폭으로 저장된 경우,
++        // 본문을 편집해도 그 시작 위치와 폭으로 줄을 나눈다.
++        if let ([Control::Picture(pic)], Some(first)) =
++            (para.controls.as_slice(), para.line_segs.first())
++        {
++            if column_def.column_count > 1
++                && column_def.same_width
++                && pic.common.text_wrap == TextWrap::Square
++                && !pic.common.treat_as_char
++                && first.column_start > 0
++                && first.segment_width > 0
++                && first.column_start as u32 == pic.common.width
++                && first
++                    .column_start
++                    .checked_add(first.segment_width)
++                    .is_some_and(|end| end <= frame.effective().end.saturating_add(2))
++                && para.line_segs.iter().all(|r| {
++                    r.column_start == first.column_start && r.segment_width == first.segment_width
++                })
++            {
++                frame =
++                    ParagraphBox::column(first.column_start..first.column_start + first.segment_width);
++            }
++        }
+         reflow_line_segs(
+             &mut self.document.sections[section_idx].paragraphs[para_idx],
+-            ParagraphBox::body_for_style(column_width, para_style, self.dpi),
++            frame,
+             &self.styles,
+             self.dpi,
+         );
+@@ -4426,6 +4506,7 @@ impl DocumentCore {
+                         start_para,
+                         stored_end_for_reset,
+                         retained_origin,
++                        None,
+                     );
+                 }
+                 // 변경 문단만 재구성
+@@ -4561,6 +4642,7 @@ impl DocumentCore {
+                     start_para,
+                     stored_end_for_reset,
+                     retained_origin,
++                    None,
+                 );
+                 // 표가 같은 쪽에서 위로 이동하면 예전 셀의 재시작 좌표는
+                 // 새 높이 예산의 컷을 결정할 수 없다. 저장에도 실제 컷을 전달한다.
+diff --git a/src/document_core/commands/text_editing/stored_vertical_frame.rs b/src/document_core/commands/text_editing/stored_vertical_frame.rs
+index 37e2f423..14ac6d83 100644
+--- a/src/document_core/commands/text_editing/stored_vertical_frame.rs
++++ b/src/document_core/commands/text_editing/stored_vertical_frame.rs
+@@ -11,6 +11,43 @@ use crate::renderer::float_placement::{
+ use crate::renderer::pagination::{PageContent, PageItem};
+ use crate::renderer::style_resolver::ResolvedStyleSet;
+
++/// 같은 너비의 단에서 편집한 문단의 줄 시작점은 새로 계산하되,
++/// 저장된 단 경계와 그림 위아래 공백은 여전히 맞는 경우에만 잇는다.
++/// 아래 문단의 저장 위치까지 단일 단의 누적 높이로 치환하지 않는다.
++pub(super) fn edited_column_positions(source: &[LineSeg], p: &Paragraph) -> Option<Vec<i32>> {
++    let first = source.first()?;
++    if p.line_segs.is_empty()
++        || p.text.trim().is_empty()
++        || p.line_segs.iter().any(|line| {
++            line.line_height <= 0
++                || line.line_spacing < 0
++                || line.column_start != first.column_start
++                || line.segment_width.abs_diff(first.segment_width) > 2
++        })
++    {
++        return None;
++    }
++    let mut y = first.vertical_pos;
++    let mut result = Vec::with_capacity(p.line_segs.len());
++    for (index, line) in p.line_segs.iter().enumerate() {
++        if index > 0 && index < source.len() {
++            let prev = &source[index - 1];
++            let end =
++                prev.vertical_pos.checked_add(prev.line_height)?.checked_add(prev.line_spacing)?;
++            let top = source[index].vertical_pos;
++            if top != end {
++                if y != end {
++                    return None;
++                }
++                y = top;
++            }
++        }
++        result.push(y);
++        y = y.checked_add(line.line_height)?.checked_add(line.line_spacing)?;
++    }
++    Some(result)
++}
++
+ #[derive(PartialEq, Eq)]
+ pub(super) struct StoredVerticalFrame {
+     lines: Vec<(i32, i32, i32)>,

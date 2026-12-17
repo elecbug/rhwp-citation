@@ -1,0 +1,130 @@
+diff --git a/src/renderer/canvas_text_font.rs b/src/renderer/canvas_text_font.rs
+index e2dbe116..d057e25c 100644
+--- a/src/renderer/canvas_text_font.rs
++++ b/src/renderer/canvas_text_font.rs
+@@ -87,6 +87,9 @@ impl CanvasTextFont {
+ /// 원 face에 없는 글리프는 뒤의 원래 사다리에서 bold fallback을 사용한다.
+ /// 명시적 bold는 별칭을 사용하지 않아 추가 굵기 요청을 보존한다.
+ pub(crate) fn family_chain(style: &TextStyle) -> String {
++    if style.uses_tulip_fallback() {
++        return "serif".to_owned();
++    }
+     let mut fallback = if style.glyph_fallback_advance_explicit {
+         // style resolver가 명시한 공급 체인을 Canvas의 OS 별칭 확장이 선점하지 않는다.
+         // 측정과 paint가 같은 descriptor를 소비하며 원본 TTF 별칭은 아래에서 유지한다.
+diff --git a/src/renderer/font_metric_legacy_faces.rs b/src/renderer/font_metric_legacy_faces.rs
+index 045daa67..0aca8020 100644
+--- a/src/renderer/font_metric_legacy_faces.rs
++++ b/src/renderer/font_metric_legacy_faces.rs
+@@ -228,7 +228,26 @@ const fn single(code: u32, widths: &'static [u16]) -> LatinRange {
+     }
+ }
+
+-pub(super) static METRICS: [FontMetric; 10] = [
++// 신명 태명조 HFT. 한글 2018 Print Type3의 ToUnicode와 /Widths(1/1000 em)
++// 양쪽으로 확인한 문자만 제공한다. 굵게의 +0.05 em은 HFT 전진 계산에서 더한다.
++static TAEMYEONGJO_LATIN: [LatinRange; 6] = [
++    LatinRange { start: 0x2d, end: 0x2d, widths: &[500] },
++    LatinRange { start: 0x32, end: 0x32, widths: &[710] },
++    LatinRange { start: 0x3a, end: 0x3a, widths: &[500] },
++    LatinRange { start: 0x4b, end: 0x4c, widths: &[769, 646] },
++    LatinRange { start: 0x50, end: 0x50, widths: &[659] },
++    LatinRange { start: 0x61, end: 0x62, widths: &[648, 705] },
++];
++
++pub(super) static METRICS: [FontMetric; 11] = [
++    FontMetric {
++        name: "신명 태명조 (HFT)",
++        bold: false,
++        italic: false,
++        em_size: 1000,
++        latin_ranges: &TAEMYEONGJO_LATIN,
++        hangul: None,
++    },
+     FontMetric {
+         name: "신명 디나루 (HFT)",
+         bold: false,
+@@ -317,6 +336,7 @@ pub(crate) fn metric_face_name(requested: &str) -> Option<&'static str> {
+         "신명 중고딕" => Some("신명 중고딕 (HFT)"),
+         "신명 순명조" => Some("신명 순명조 (HFT)"),
+         "신명 중명조" => Some("신명 중명조 (HFT)"),
++        "신명 태명조" | "Sinmyeong Taemyeongjo" => Some("신명 태명조 (HFT)"),
+         "중간공한" | "Konghan Normal" => Some("중간공한 (HFT)"),
+         "시스템" => Some("시스템 (HFT)"),
+         _ => None,
+diff --git a/src/renderer/font_metrics_overlays.rs b/src/renderer/font_metrics_overlays.rs
+index 72dea9ef..26c1ebaf 100644
+--- a/src/renderer/font_metrics_overlays.rs
++++ b/src/renderer/font_metrics_overlays.rs
+@@ -199,6 +199,7 @@ static HCI_TULIP_REGULAR_ADVANCES: &[(char, u16)] = &[
+     ('G', 722),
+     ('H', 722),
+     ('I', 332),
++    ('K', 722),
+     ('L', 609),
+     ('M', 888),
+     ('N', 722),
+@@ -472,11 +473,15 @@ pub(crate) fn original_glyph_advance_em(
+     italic: bool,
+     character: char,
+ ) -> Option<f64> {
+-    if face == "HCI Tulip" && !bold && !italic {
+-        return HCI_TULIP_REGULAR_ADVANCES
+-            .iter()
+-            .find(|(ch, _)| *ch == character)
+-            .map(|(_, advance)| f64::from(*advance) / 1000.0);
++    // 한컴 2018의 HCI Tulip 굵은 영문은 Type3의 기본 폭과 달리 실제
++    // 글자 원점 간격이 Times Bold 계열이다. 확인된 라틴 문자에만 적용한다.
++    if face == "HCI Tulip" && !italic {
++        let (_, advance) = HCI_TULIP_REGULAR_ADVANCES.iter().find(|(ch, _)| *ch == character)?;
++        if bold && character.is_ascii_alphabetic() {
++            let metric = find_metric("Times New Roman", true, false)?.metric;
++            return Some(f64::from(metric.get_width(character)?) / f64::from(metric.em_size));
++        }
++        return Some(f64::from(*advance) / 1000.0);
+     }
+     ORIGINAL_GLYPH_METRICS
+         .iter()
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 02fd486c..2bc6a57d 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -714,7 +714,7 @@ pub(crate) const HANCOM_FAUX_BOLD_STROKE_EM: f64 = 0.02;
+ /// 잡았으므로 종전대로 그 face 를 요청한다. DB 에 없는 face 는 어느 쪽인지
+ /// 알 근거가 없어 건드리지 않는다.
+ pub(crate) fn faux_bold_stroke_width(style: &TextStyle, font_size: f64) -> Option<f64> {
+-    if !style.bold {
++    if !style.bold || style.uses_tulip_fallback() {
+         return None;
+     }
+     let primary = style_resolver::primary_font_name(&style.font_family);
+@@ -724,6 +724,14 @@ pub(crate) fn faux_bold_stroke_width(style: &TextStyle, font_size: f64) -> Optio
+ }
+
+ impl TextStyle {
++    /// 한글 표시용 대체 글꼴의 넓은 영문을 HCI Tulip의 좁은 전진에
++    /// 그리면 글자가 겹친다. 라틴 글꼴과 실제 굵은 face를 함께 사용한다.
++    pub(crate) fn uses_tulip_fallback(&self) -> bool {
++        (self.metric_font_family.as_deref() == Some("HCI Tulip")
++            || self.original_glyph_metric_family.as_ref().is_some_and(|face| face.as_str() == "HCI Tulip"))
++            && style_resolver::primary_font_name(&self.font_family) == "HY견명조"
++    }
++
+     /// 원본의 0 크기를 보존한다. 해소되지 않은 기본 스타일에만 기존 폴백을 쓴다.
+     pub(crate) fn effective_font_size(&self) -> f64 {
+         if let Some(size) = self.print_ink_font_size {
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 2d16ca34..f2192b60 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -3728,7 +3728,9 @@ impl Renderer for SvgRenderer {
+         // 첨자에 그대로 넘기면 lengthAdjust="spacingAndGlyphs" 가 글리프를 1/0.7 배
+         // 가로로 늘린다. 비첨자는 정확히 1.0 이라 기존 textLength 값이 불변이다.
+         let script_advance_scale = style.script_advance_scale();
+-        let font_family = if style.font_family.is_empty() {
++        let font_family = if style.uses_tulip_fallback() {
++            "'Times New Roman','Liberation Serif',serif".to_owned()
++        } else if style.font_family.is_empty() {
+             "sans-serif".to_string()
+         } else {
+             // [#3314] 요청 face → base family → generic 체인.

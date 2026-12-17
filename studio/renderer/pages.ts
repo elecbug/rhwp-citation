@@ -4,6 +4,13 @@ import { charCount } from '../../src/markers.ts'
 import type { Plan } from './composition.ts'
 import { get, button, describe, notice } from './ui.ts'
 
+// The pinned Studio engine reports only images that still need Chromium's decoder.
+declare module '@rhwp/core' {
+  interface HwpDocument {
+    renderPageToCanvasWithImages(page: number, canvas: HTMLCanvasElement, scale: number): HTMLImageElement[]
+  }
+}
+
 type Size = { width: number, height: number }
 type Rect = Size & { x: number, y: number, pageIndex: number }
 
@@ -15,14 +22,21 @@ let sizes: Size[] = []
 let sheets: HTMLElement[] = []
 let scale = 1
 
-function paint(index: number) {
+function paint(index: number, retry = true) {
   const sheet = sheets[index]
   if (!sheet || !documentView) return
   const canvas = sheet.querySelector('canvas')!
   try {
     const density = Math.min(3, Math.max(1.4, scale * devicePixelRatio))
     const doc = documentView
-    withCanvasFontResolution(null, () => doc.renderPageToCanvas(index, canvas, density))
+    const images = withCanvasFontResolution(null, () => doc.renderPageToCanvasWithImages(index, canvas, density))
+    if (retry && images.length) {
+      void Promise.allSettled([...new Set(images)].map(image => image.decode())).then(results => {
+        // The document may have been closed or the page scrolled out of view.
+        if (documentView === doc && sheets[index] === sheet && canvas.width &&
+            results.some(result => result.status === 'fulfilled')) paint(index, false)
+      })
+    }
   } catch (error) {
     notice(`${index + 1}쪽을 그리지 못했습니다. ${describe(error)}`)
   }
