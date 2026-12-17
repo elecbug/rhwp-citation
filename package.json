@@ -20,6 +20,10 @@
     "build": "tsc --noEmit && vite build",
     "desktop:setup": "node desktop/setup.ts",
     "desktop:build": "node desktop/build.mjs",
+    "studio:setup": "node studio/build.mjs setup",
+    "studio": "node studio/build.mjs start",
+    "studio:build": "node studio/build.mjs win32",
+    "studio:test": "node studio/build.mjs test",
     "test": "node --test test/*.test.ts",
     "test:bibtex": "node --test test/bibtex.integration.ts",
     "test:latex": "node test/latex/audit.ts"

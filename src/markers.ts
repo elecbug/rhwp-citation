@@ -43,6 +43,11 @@ const references = /^[\\₩￦]references\{([^{}\r\n]+)\}$/u
 export const hasCommand = (text: string) => text.search(commands) >= 0
 export const normalizePath = (path: string) => path.replace(/[\\₩￦]/gu, '/')
 
+export function referencePath(text: string) {
+  const path = references.exec(text.trim())?.[1].trim()
+  return path && /\.bib$/i.test(path) ? path : undefined
+}
+
 export function scan(body: string[][]) {
   const citations: Citation[] = []
   const errors: string[] = []
@@ -50,8 +55,8 @@ export function scan(body: string[][]) {
   for (const [section, paragraphs] of body.entries()) {
     for (const [paragraph, text] of paragraphs.entries()) {
       // A Windows path may itself contain "\cite" or "\references".
-      const path = references.exec(text.trim())?.[1].trim()
-      if (path && /\.bib$/i.test(path)) {
+      const path = referencePath(text)
+      if (path) {
         const pos = { section, paragraph, offset: 0 }
         if (marker) errors.push(`${positionLabel(pos)} — 참고문헌 표지가 두 개 이상입니다.`)
         else marker = { ...pos, path, source: text }

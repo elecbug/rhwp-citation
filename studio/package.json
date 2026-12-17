@@ -1,0 +1,15 @@
+{
+  "name": "rhwp-citation-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "rhwp Studio with live citations",
+  "type": "module",
+  "license": "MIT",
+  "devDependencies": {
+    "@electron/get": "5.1.1",
+    "@noble/hashes": "2.4.0",
+    "canvaskit-wasm": "0.42.0",
+    "electron": "45.8.1",
+    "playwright-core": "1.66.0"
+  }
+}

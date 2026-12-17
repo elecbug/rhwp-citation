@@ -11,7 +11,7 @@
 1. 평소 사용하던 논문 양식을 열고 본문에 인용 명령을 입력합니다.
 2. 참고문헌 제목을 원하는 형식으로 쓰고 **다음 문단에** `\references{refs/paper.bib}`를 한 번만 적습니다. Enter로 문단을 나누세요.
 3. 암호 없는 HWP 5 또는 HWPX로 저장합니다. [한컴 한글의 다른 이름으로 저장하기](https://help.hancom.com/docs/ko-KR/mergedProjects/hoffice_hwp/topics/hancomoffice/hwp/file/save_as/save_as.htm)에서 두 형식을 선택할 수 있습니다.
-4. 아래 CLI나 웹 미리보기에서 컴파일합니다. 중간본을 한글에서 열어 교정하거나 PDF로 저장할 수 있습니다.
+4. Citation Studio에서 바로 조판 결과를 보거나, 아래 CLI나 웹 미리보기에서 컴파일합니다. 중간본을 한글에서 열어 교정하거나 PDF로 저장할 수 있습니다.
 
 ~~~text
 기존 연구를 검토했다 \cite{김2024}.
@@ -49,6 +49,14 @@
 ~~~
 
 **재컴파일은 항상 명령이 있는 초고에서** 진행합니다. 중간본은 .bib 없이 읽고 편집할 수 있고, 중간본에서 따로 한 수정은 초고로 돌아가지 않습니다.
+
+## rhwp Citation Studio에서 바로 보기
+
+[Windows용 Citation Studio](studio/README.md)는 rhwp Studio가 포함된 독립 편집기입니다. `rhwp-citation-studio-win64.zip` 전체를 풀고 `rhwp-citation-studio.exe`를 실행하세요. **원고 열기**로 HWP·HWPX를 열면 `\references{refs/paper.bib}`에 적힌 상대 경로의 서지를 읽어 `\cite{김2024}`를 `[1]`로 보여줍니다.
+
+- **미리보기**에서 인용 번호를 누르면 **나란히** 화면에서 원본의 해당 키가 선택됩니다. 원고를 편집하거나 서지 파일과 양식을 바꾸면 미리보기가 갱신됩니다.
+- **원본 저장**(Ctrl+S)은 편집한 원고에 인용 키를 남깁니다. **조판본 저장**(Ctrl+Shift+S)은 화면과 같은 인용과 참고문헌을 일반 글자로 넣은 `.compiled.hwp` 또는 `.compiled.hwpx`를 저장합니다.
+- 소스에서 개발하려면 Node.js 22.18 이상과 Git을 준비하고 `npm ci` 후 `npm run studio`를 실행하세요. `npm run studio:build`는 `studio/out/`에 Windows x64 ZIP을 만듭니다. 첫 실행에만 별도 의존성과 고정 버전의 Studio 소스를 받습니다.
 
 ## Windows에서 인용 키 바로 넣기
 

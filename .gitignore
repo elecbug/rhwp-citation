@@ -5,3 +5,5 @@ coverage/
 examples/*.compiled.*
 desktop/build/
 desktop/out/
+studio/build/
+studio/out/
