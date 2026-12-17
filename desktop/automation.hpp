@@ -12,6 +12,12 @@
 namespace automation {
 using Microsoft::WRL::ComPtr;
 
+struct CallError : std::runtime_error {
+    HRESULT code;
+    CallError(HRESULT result, const char* message) : std::runtime_error(message), code(result) {}
+    bool missing() const { return code == DISP_E_UNKNOWNNAME || code == DISP_E_MEMBERNOTFOUND; }
+};
+
 struct Value : VARIANT {
     Value() { VariantInit(this); }
     Value(long n) : Value() { vt = VT_I4; lVal = n; }
@@ -48,8 +54,9 @@ struct Object {
     Value invoke(const wchar_t* name, WORD flags, std::initializer_list<Value> arguments = {}) const {
         auto member = const_cast<wchar_t*>(name);
         DISPID id, property = DISPID_PROPERTYPUT;
-        if (!dispatch || FAILED(dispatch->GetIDsOfNames(IID_NULL, &member, 1, LOCALE_USER_DEFAULT, &id)))
-            throw std::runtime_error("이 한글 버전에서는 필요한 오토메이션 기능을 찾을 수 없습니다.");
+        if (!dispatch) throw std::runtime_error("한글의 활성 문서를 확인할 수 없습니다.");
+        HRESULT hr = dispatch->GetIDsOfNames(IID_NULL, &member, 1, LOCALE_USER_DEFAULT, &id);
+        if (FAILED(hr)) throw CallError(hr, "이 한글 버전에서는 필요한 오토메이션 기능을 찾을 수 없습니다.");
         // Invoke borrows argument storage in reverse order, including out parameters.
         std::vector<VARIANTARG> reversed(arguments.size());
         std::copy(arguments.begin(), arguments.end(), reversed.rbegin());
@@ -59,15 +66,18 @@ struct Object {
             args.rgdispidNamedArgs = &property;
         }
         Value result;
-        if (FAILED(dispatch->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, flags, &args, &result, nullptr, nullptr)))
-            throw std::runtime_error("한글 오토메이션 호출이 실패했습니다. 본문에 커서를 놓고 다시 시도하세요.");
+        hr = dispatch->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, flags, &args, &result, nullptr, nullptr);
+        if (FAILED(hr)) throw CallError(hr, "한글 오토메이션 호출이 실패했습니다. 본문에 커서를 놓고 다시 시도하세요.");
         return result;
     }
     Value get(const wchar_t* name) const { return invoke(name, DISPATCH_PROPERTYGET); }
-    Object child(const wchar_t* name) const {
-        auto v = get(name);
-        if (v.vt != VT_DISPATCH || !v.pdispVal) throw std::runtime_error("한글의 활성 문서를 확인할 수 없습니다.");
-        return {v.pdispVal};
+    Object child(const wchar_t* name, std::initializer_list<Value> args = {}) const {
+        auto v = invoke(name, DISPATCH_PROPERTYGET, args);
+        if (v.vt == VT_DISPATCH && v.pdispVal) return {v.pdispVal};
+        Object result;
+        if (v.vt == VT_UNKNOWN && v.punkVal &&
+            SUCCEEDED(v.punkVal->QueryInterface(IID_PPV_ARGS(&result.dispatch)))) return result;
+        throw std::runtime_error("한글의 활성 문서를 확인할 수 없습니다.");
     }
     Value call(const wchar_t* name, std::initializer_list<Value> args = {}) const {
         return invoke(name, DISPATCH_METHOD, args);

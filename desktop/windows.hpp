@@ -10,6 +10,8 @@ struct Target {
     static Target capture();
     bool current() const;
     bool active() const;
+    bool onlyEditor() const;
+    bool differentElevation() const;
     RECT caretRect() const;
     bool focus() const;
     bool paste(DWORD clipboardSequence) const;

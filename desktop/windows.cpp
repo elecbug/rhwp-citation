@@ -2,6 +2,7 @@
 #include <commdlg.h>
 #include <oleacc.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <uiautomationclient.h>
 #include <wrl/client.h>
 #include <cwchar>
@@ -77,6 +78,24 @@ bool documentWindow(HWND window, DWORD& pid) {
     return _wcsicmp(last ? last + 1 : file, L"Hwp.exe") == 0;
 }
 
+bool elevated(HANDLE process, bool& value) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return false;
+    TOKEN_ELEVATION info{};
+    DWORD size = 0;
+    const bool ok = GetTokenInformation(token, TokenElevation, &info, sizeof(info), &size);
+    CloseHandle(token);
+    if (ok) value = info.TokenIsElevated != 0;
+    return ok;
+}
+
+BOOL CALLBACK noOtherEditor(HWND h, LPARAM data) {
+    const auto& target = *reinterpret_cast<const Target*>(data);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    return h == target.window || pid != target.pid || !documentWindow(h, pid);
+}
+
 wstring configPath() {
     wchar_t base[MAX_PATH];
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, base))) return {};
@@ -99,6 +118,40 @@ Target Target::capture() {
 bool Target::current() const {
     DWORD actual = 0;
     return window && documentWindow(window, actual) && pid == actual && titleOf(window) == title;
+}
+
+bool Target::differentElevation() const {
+    bool picker = false, editor = false;
+    if (!elevated(GetCurrentProcess(), picker)) return false;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return false;
+    const bool known = elevated(process, editor);
+    CloseHandle(process);
+    return known && picker != editor;
+}
+
+bool Target::onlyEditor() const {
+    // Old automation servers may not expose HWND. Never infer a target by
+    // title alone, or overlook a hidden second server in the same session.
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(pid, &session)) return false;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool found = false;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (_wcsicmp(entry.szExeFile, L"Hwp.exe")) continue;
+        if (entry.th32ProcessID == pid) { found = true; continue; }
+        DWORD other = 0;
+        if (!ProcessIdToSessionId(entry.th32ProcessID, &other) || session == other) {
+            CloseHandle(snapshot);
+            return false;
+        }
+    }
+    const bool complete = GetLastError() == ERROR_NO_MORE_FILES;
+    CloseHandle(snapshot);
+    return found && complete && EnumWindows(noOtherEditor, reinterpret_cast<LPARAM>(this)) && active();
 }
 
 bool Target::active() const {
