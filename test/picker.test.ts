@@ -1,12 +1,31 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { complete, format, load, search } from '../desktop/picker.ts'
 import { compileText } from '../src/compiler.ts'
 import { citeCommand } from '../src/markers.ts'
 
 const bib = readFileSync(new URL('../examples/refs/paper.bib', import.meta.url), 'utf8')
 const command = (query: string) => format(search(query), 'keys', '')
+
+test('한글의 문단 스캔이 닫는 괄호까지 반환해도 커서를 인용 밖으로 오인하지 않는다', t => {
+  const compiler = process.platform === 'win32' ? 'g++' : 'c++'
+  const { error } = spawnSync(compiler, ['--version'])
+  if (error && 'code' in error && error.code === 'ENOENT') {
+    t.skip('로컬 C++ 컴파일러가 없습니다.')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'rhwp-caret-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const binary = join(dir, process.platform === 'win32' ? 'paragraph.exe' : 'paragraph')
+  const source = fileURLToPath(new URL('desktop-paragraph.cpp', import.meta.url))
+  execFileSync(compiler, ['-std=c++17', '-finput-charset=UTF-8', source, '-o', binary])
+  execFileSync(binary)
+})
 
 test('본문 자동완성은 커서 앞의 키로만 검색하고 빈 괄호에서는 모든 키를 보여 준다', () => {
   load(`@misc{zlee,title={Lee}}
@@ -43,6 +62,17 @@ test('여러 문헌 중 커서가 놓인 키만 대체하고 다른 키와 공�
   const korean = complete('\\cite{' + decomposed, '}')
   assert.equal(korean.prefix, decomposed)
   assert.equal(format(korean.matches, 'keys', ''), '김2024,김2024b')
+})
+
+test('이미 중첩된 인용 안에서 명령을 더 넣지 않고 정상 인용의 닫는 괄호 안팎을 구분한다', () => {
+  load(bib)
+  assert.throws(() => complete('\\cite{\\cite{', '}}'), /겹쳐/)
+  assert.throws(() => complete('\\cite{lee\\cite{}', '}'), /겹쳐/)
+  assert.throws(() => complete('₩cite[5]{￦cite{lee}', '}'), /겹쳐/)
+  const left = '앞 \\cite{김2024} 뒤 \\cite{lee'
+  assert.equal(format(complete(left, '}').matches, 'keys', ''), 'lee2025')
+  assert.equal(complete(left + '}', '').inside, false)
+  assert.equal(complete('\\cite{\\cite{}} 뒤 \\cite{', '}').inside, true)
 })
 
 test('한글 경로, 키와 쪽 범위가 도우미에서 CLI까지 보존된다', () => {

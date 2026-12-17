@@ -1,5 +1,6 @@
 #include "manuscript.hpp"
 #include "automation.hpp"
+#include "paragraph.hpp"
 #include <cstdio>
 #include <cwchar>
 
@@ -13,6 +14,7 @@ bool Caret::same(const Caret& other) const {
 
 namespace {
 constexpr auto changed = "한글 문서나 커서 위치가 바뀌어 입력하지 않았습니다.";
+constexpr auto uncertain = "커서 앞뒤의 글자를 확인할 수 없어 인용을 넣지 않았습니다. 한글 본문을 클릭하고 다시 시도하세요.";
 
 enum class WindowMatch { Exact, Legacy, Ambiguous, Other };
 
@@ -131,12 +133,14 @@ void position(const Object& hwp, Caret& caret) {
 }
 
 wstring withoutBreak(wstring text) {
-    while (!text.empty() && (text.back() == L'\r' || text.back() == L'\n')) text.pop_back();
+    while (!text.empty() && (text.back() == L'\r' || text.back() == L'\n' || !text.back())) text.pop_back();
+    if (!text.empty() && text.front() == L'\ufeff') text.erase(0, 1);
     return text;
 }
 
-wstring scan(const Object& hwp, long range) {
-    hwp.call(L"InitScan", {0L, range, 0L, 0L, 0L, 0L}).check();
+optional<wstring> scan(const Object& hwp, long range, long sp, long start, long ep, long end) {
+    const auto ready = hwp.call(L"InitScan", {0L, range, sp, start, ep, end});
+    if (ready.vt != VT_EMPTY && !ready.number()) return nullopt;
     struct Release {
         const Object& hwp;
         ~Release() { try { hwp.call(L"ReleaseScan"); } catch (...) {} }
@@ -149,9 +153,58 @@ wstring scan(const Object& hwp, long range) {
         long status = hwp.call(L"GetText", {&part.bstrVal}).number();
         if (status < 0 || status > 5) throw runtime_error("한글에서 현재 문단을 읽을 수 없습니다.");
         text += part.text();
-        if (status <= 1 || status == 3) return withoutBreak(std::move(text));
+        if (status <= 1 || status == 3) {
+            auto result = withoutBreak(std::move(text));
+            if (result.find(L'\0') != wstring::npos) return nullopt;
+            return result;
+        }
     }
     throw runtime_error("현재 문단의 범위를 확인할 수 없습니다.");
+}
+
+bool atCaret(const Object& hwp, const Caret& expected) {
+    Caret current;
+    position(hwp, current);
+    return current.list == expected.list && current.paragraph == expected.paragraph &&
+           current.position == expected.position && !(hwp.get(L"SelectionMode").number() & 15);
+}
+
+wstring selectedText(const Object& hwp) {
+    if ((hwp.get(L"SelectionMode").number() & 15) != 1) throw runtime_error(uncertain);
+    auto text = withoutBreak(hwp.call(L"GetTextFile", {L"UNICODE", L"saveblock"}).text());
+    if (text.empty() || text.find(L'\0') != wstring::npos) throw runtime_error(uncertain);
+    return text;
+}
+
+// Some versions return an entire paragraph for a partial scan. Use a
+// temporary, verified text selection only if the scans cannot prove the split.
+wstring readSide(const Target& target, const Object& hwp, const Caret& caret, bool left) {
+    const auto action = hwp.child(L"HAction");
+    if (!target.active() || activeDocument(hwp) != caret.document || !atCaret(hwp, caret))
+        throw runtime_error(changed);
+    const auto restore = [&] {
+        if (!target.current() || activeDocument(hwp) != caret.document) throw runtime_error(changed);
+        if (hwp.get(L"SelectionMode").number() & 15) action.call(L"Run", {L"Cancel"});
+        hwp.call(L"SetPos", {caret.list, caret.paragraph, caret.position}).check();
+    };
+    wstring text;
+    try {
+        action.call(L"Run", {left ? L"MoveSelParaBegin" : L"MoveSelParaEnd"});
+        if (!target.active() || activeDocument(hwp) != caret.document) throw runtime_error(changed);
+        if (atCaret(hwp, caret)) return {}; // already at this end of the paragraph
+        long sl = -1, sp = -1, start = -1, el = -1, ep = -1, end = -1;
+        hwp.call(L"GetSelectedPos", {&sl, &sp, &start, &el, &ep, &end}).check();
+        if (start > end) swap(start, end);
+        if (sl != caret.list || el != caret.list || sp != caret.paragraph || ep != caret.paragraph ||
+            (left ? end : start) != caret.position || start < 0 || start == end) throw runtime_error(uncertain);
+        text = selectedText(hwp);
+        if (text.size() > static_cast<size_t>(end - start)) throw runtime_error(uncertain);
+    } catch (...) {
+        restore();
+        throw;
+    }
+    restore();
+    return text;
 }
 
 Caret snapshot(const Target& target, const Object& hwp) {
@@ -164,14 +217,17 @@ Caret snapshot(const Target& target, const Object& hwp) {
     position(hwp, caret);
     if (caret.list != 0 || caret.position < 0 || caret.paragraph < 0)
         throw runtime_error("자동완성은 한글의 일반 본문에서 사용할 수 있습니다.");
-    // Scan each half separately. Inline controls take up HWP positions but
-    // are absent in plain text, so splitting a whole paragraph at pos is unsafe.
-    if (caret.position) caret.before = scan(hwp, 0x0030);  // paragraph start to caret
-    caret.after = scan(hwp, 0x0003);                       // caret to paragraph end
-    Caret end;
-    position(hwp, end);
-    if (end.list != caret.list || end.paragraph != caret.paragraph || end.position != caret.position ||
-        !target.active() || activeDocument(hwp) != caret.document) throw runtime_error(changed);
+    auto parts = manuscript::readParagraph(caret.paragraph, caret.position,
+        [&](long range, long sp, long start, long ep, long end) {
+            return scan(hwp, range, sp, start, ep, end);
+        },
+        [&] {
+            return manuscript::Paragraph{readSide(target, hwp, caret, true), readSide(target, hwp, caret, false)};
+        });
+    if (!parts) throw runtime_error(uncertain);
+    caret.before = std::move(parts->before);
+    caret.after = std::move(parts->after);
+    if (!atCaret(hwp, caret) || !target.active() || activeDocument(hwp) != caret.document) throw runtime_error(changed);
     return caret;
 }
 
@@ -187,21 +243,14 @@ void edit(const Target& target, const Caret& expected, const wstring& prefix,
 
     const bool select = !prefix.empty() || !suffix.empty();
     const long start = expected.position - (long)prefix.size();
-    Caret current;
-    position(hwp, current);
-    if (start < 0 || current.list != expected.list || current.paragraph != expected.paragraph ||
-        current.position != expected.position || activeDocument(hwp) != expected.document ||
-        (hwp.get(L"SelectionMode").number() & 15) || !target.active()) throw runtime_error(changed);
+    if (start < 0 || !atCaret(hwp, expected) || activeDocument(hwp) != expected.document || !target.active())
+        throw runtime_error(changed);
     if (select) {
         hwp.call(L"SelectText", {expected.paragraph, start, expected.paragraph,
                                  expected.position + (long)suffix.size()}).check();
     }
     try {
-        if (select) {
-            if ((hwp.get(L"SelectionMode").number() & 15) != 1) throw runtime_error(changed);
-            const auto selected = hwp.call(L"GetTextFile", {L"TEXT", L"saveblock"}).text();
-            if (withoutBreak(selected) != prefix + suffix) throw runtime_error(changed);
-        }
+        if (select && selectedText(hwp) != prefix + suffix) throw runtime_error(changed);
         if (!target.active() || !keysUp() || activeDocument(hwp) != expected.document) throw runtime_error(changed);
         action.call(L"Execute", {L"InsertText", set.dispatch.Get()}).check();
     } catch (...) {

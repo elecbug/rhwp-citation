@@ -53,14 +53,35 @@ export function search(query: string) {
   return exact.concat(prefixes, others)
 }
 
+// Track the outer command as well. In a damaged \cite{\cite{}|} the closing
+// brace just before the caret belongs to the inner command, not the outer one.
+function openCitation(before: string) {
+  const tokens = /(?<![\\₩￦])[\\₩￦]cite(?:\[[^\[\]\r\n]*\])?\{|[{}\r\n]/gu
+  let start = 0, depth = 0, nested = false
+  for (const match of before.matchAll(tokens)) {
+    const token = match[0]
+    if (!depth) {
+      if (token.length === 1) continue
+      start = match.index + token.length
+      depth = 1
+      nested = false
+    } else if (token === '}') depth--
+    else if (token === '\r' || token === '\n') depth = 0
+    else { depth++; nested = true }
+  }
+  if (!depth) return undefined
+  if (nested) throw new Error('인용 명령이 겹쳐 있습니다. 중복된 명령을 지우고 다시 시도하세요.')
+  return before.slice(start)
+}
+
 // Unlike the search window, inline completion is case-sensitive and only
 // matches the current BibTeX key. Keep original UTF-16 lengths for HWP.
 export function complete(before: string, after: string) {
-  const left = /(?<![\\₩￦])[\\₩￦]cite(?:\[[^\[\]\r\n]*\])?\{([^{}\r\n]*)$/u.exec(before)
-  if (!left) return { inside: false, prefix: '', suffix: '', matches: [] }
+  const left = openCitation(before)
+  if (left === undefined) return { inside: false, prefix: '', suffix: '', matches: [] }
   const right = /^([^{}\r\n]*)\}/u.exec(after)
   if (!right) throw new Error('인용 명령의 닫는 중괄호를 확인하세요.')
-  const preceding = left[1].split(',')
+  const preceding = left.split(',')
   const following = right[1].split(',')
   const prefix = preceding.pop()!.trimStart()
   const suffix = following.shift()!.trimEnd()
