@@ -115,9 +115,10 @@ const exe = 'rhwp-cite.exe'
 run('g++', ['-std=c++17', '-finput-charset=UTF-8', '-Os', '-s', '-static',
   '-Wall', '-Wextra', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
   '-D_WIN32_WINNT=0x0A00', '-isystem', source, '-municode', '-mwindows',
-  '-Wl,--stack,8388608', '../app.cpp', '../engine.cpp', '../windows.cpp', 'app.res',
+  '-Wl,--stack,8388608', '../app.cpp', '../engine.cpp', '../windows.cpp', '../manuscript.cpp',
+  '../suggestions.cpp', 'app.res',
   ...objects, '-lcomctl32', '-lshell32', '-lole32', '-lcomdlg32', '-lgdi32', '-luser32',
-  '-limm32', '-o', `../out/${exe}`])
+  '-limm32', '-loleaut32', '-loleacc', '-luuid', '-o', `../out/${exe}`])
 const binary = readFileSync(resolve(out, exe))
 const bundle = zipSync({
   [exe]: binary, 'LICENSES.txt': licenses,

@@ -65,6 +65,13 @@ struct Value {
         if (!JS_IsNumber(v) || JS_ToInt32(ctx, &n, v) < 0) throw runtime_error("서지 항목 번호를 확인하세요.");
         return n;
     }
+    vector<int> indices() const {
+        const int count = property("length").number();
+        vector<int> matches;
+        matches.reserve(count);
+        for (int i = 0; i < count; i++) matches.push_back(at(i).number());
+        return matches;
+    }
 };
 
 Value call(JSContext* ctx, const char* name, int count, JSValue* args) {
@@ -128,12 +135,18 @@ vector<Record> Engine::load(const wstring& path) {
 vector<int> Engine::search(const wstring& query) {
     deadline = GetTickCount64() + 3000;
     Value arg(context, JS_NewString(context, utf8(query).c_str()));
-    auto ids = call(context, "search", 1, &arg.v);
-    const int count = ids.property("length").number();
-    vector<int> matches;
-    matches.reserve(count);
-    for (int i = 0; i < count; i++) matches.push_back(ids.at(i).number());
-    return matches;
+    return call(context, "search", 1, &arg.v).indices();
+}
+
+Completion Engine::complete(const wstring& before, const wstring& after) {
+    deadline = GetTickCount64() + 3000;
+    Value left(context, JS_NewString(context, utf8(before).c_str()));
+    Value right(context, JS_NewString(context, utf8(after).c_str()));
+    JSValue args[] = {left.v, right.v};
+    auto result = call(context, "complete", 2, args);
+    return {JS_ToBool(context, result.property("inside").v) == 1,
+            result.property("prefix").text(), result.property("suffix").text(),
+            result.property("matches").indices()};
 }
 
 wstring Engine::format(const vector<int>& ids, const wstring& mode, const wstring& value) {

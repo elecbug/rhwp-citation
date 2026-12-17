@@ -1,6 +1,9 @@
 #include "windows.hpp"
 #include <commdlg.h>
+#include <oleacc.h>
 #include <shlobj.h>
+#include <uiautomationclient.h>
+#include <wrl/client.h>
 #include <cwchar>
 #include <stdexcept>
 #include <vector>
@@ -8,6 +11,42 @@
 using namespace std;
 
 namespace {
+// Custom text controls can expose a text range instead of a system caret.
+// Only query the focused control in this HWP process. Expanding the range to
+// the next character (the closing brace at minimum) doesn't move the cursor.
+RECT automationCaret(DWORD pid) {
+#ifdef __IUIAutomationTextPattern2_INTERFACE_DEFINED__
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IUIAutomation> ui;
+    ComPtr<IUIAutomationElement> element;
+    ComPtr<IUIAutomationTextPattern2> pattern;
+    ComPtr<IUIAutomationTextRange> range;
+    int process = 0, moved = 0;
+    BOOL active = FALSE;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ui))) ||
+        FAILED(ui->GetFocusedElement(&element)) || !element ||
+        FAILED(element->get_CurrentProcessId(&process)) || (DWORD)process != pid ||
+        FAILED(element->GetCurrentPatternAs(UIA_TextPattern2Id, IID_PPV_ARGS(&pattern))) || !pattern ||
+        FAILED(pattern->GetCaretRange(&active, &range)) || !active || !range) return {};
+    range->MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1, &moved);
+    SAFEARRAY* rects = nullptr;
+    if (FAILED(range->GetBoundingRectangles(&rects)) || !rects) return {};
+    RECT r{};
+    double* v = nullptr;
+    if (SafeArrayGetDim(rects) == 1 && rects->rgsabound[0].cElements >= 4 &&
+        SafeArrayGetElemsize(rects) == sizeof(double) &&
+        SUCCEEDED(SafeArrayAccessData(rects, reinterpret_cast<void**>(&v)))) {
+        r = {(LONG)v[0], (LONG)v[1], (LONG)(v[0] + v[2]), (LONG)(v[1] + v[3])};
+        SafeArrayUnaccessData(rects);
+    }
+    SafeArrayDestroy(rects);
+    return r;
+#else
+    (void)pid;
+    return {};
+#endif
+}
+
 wstring titleOf(HWND window) {
     wchar_t title[1024]{};
     GetWindowTextW(window, title, (int)size(title));
@@ -62,6 +101,58 @@ bool Target::current() const {
     return window && documentWindow(window, actual) && pid == actual && titleOf(window) == title;
 }
 
+bool Target::active() const {
+    if (!window || GetForegroundWindow() != window || !control || !current() ||
+        GetAncestor(control, GA_ROOT) != window) return false;
+    GUITHREADINFO state{};
+    state.cbSize = sizeof(state);
+    if (!GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &state) ||
+        state.hwndFocus != control || (state.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE |
+                                                       GUI_SYSTEMMENUMODE))) return false;
+    // Automation commands act on the document, even if the user's keyboard
+    // is in a ribbon edit field or a find box in the same HWP window.
+    wchar_t name[128]{};
+    if (!GetClassNameW(control, name, (int)size(name))) return false;
+    if (!_wcsicmp(name, L"Edit") || !_wcsnicmp(name, L"RichEdit", 8)) {
+        const auto style = GetWindowLongPtrW(control, GWL_STYLE);
+        return (style & ES_MULTILINE) && !(style & (ES_READONLY | ES_PASSWORD));
+    }
+    return _wcsicmp(name, L"ComboBox") && _wcsicmp(name, L"ComboBoxEx32") && _wcsicmp(name, L"ToolbarWindow32");
+}
+
+RECT Target::caretRect() const {
+    RECT bounds{}, caret{};
+    if (!active() || !GetWindowRect(window, &bounds)) return {};
+    const auto visible = [&] {
+        return caret.bottom > caret.top && PtInRect(&bounds, {caret.left, caret.top});
+    };
+    GUITHREADINFO state{};
+    state.cbSize = sizeof(state);
+    if (GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &state) && state.hwndCaret &&
+        GetAncestor(state.hwndCaret, GA_ROOT) == window) {
+        caret = state.rcCaret;
+        MapWindowPoints(state.hwndCaret, nullptr, reinterpret_cast<POINT*>(&caret), 2);
+        if (visible()) return caret;
+    }
+    // Some editors draw their own caret but publish its screen coordinates
+    // through Microsoft Active Accessibility.
+    for (HWND h : {control, window}) {
+        IAccessible* object = nullptr;
+        if (FAILED(AccessibleObjectFromWindow(h, OBJID_CARET, IID_IAccessible,
+                                             reinterpret_cast<void**>(&object))) || !object) continue;
+        VARIANT child{};
+        child.vt = VT_I4;
+        child.lVal = CHILDID_SELF;
+        long x = 0, y = 0, w = 0, hgt = 0;
+        HRESULT result = object->accLocation(&x, &y, &w, &hgt, child);
+        object->Release();
+        caret = {x, y, x + w, y + hgt};
+        if (result == S_OK && visible()) return caret;
+    }
+    caret = automationCaret(pid);
+    return visible() && active() ? caret : RECT{};
+}
+
 bool Target::focus() const {
     // Activation across input queues is asynchronous. The timer waits for
     // the actual target before paste() checks it again at dispatch time.
@@ -69,7 +160,7 @@ bool Target::focus() const {
 }
 
 bool keysUp() {
-    for (int key : {VK_MENU, VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN, VK_RETURN, VK_LBUTTON, (int)'V'}) {
+    for (int key : {VK_MENU, VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN, VK_RETURN, VK_LBUTTON, VK_TAB, VK_ESCAPE, (int)'V', (int)'C'}) {
         if (GetAsyncKeyState(key) & 0x8000) return false;
     }
     return true;

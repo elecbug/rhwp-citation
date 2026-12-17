@@ -1,12 +1,49 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { format, load, search } from '../desktop/picker.ts'
+import { complete, format, load, search } from '../desktop/picker.ts'
 import { compileText } from '../src/compiler.ts'
 import { citeCommand } from '../src/markers.ts'
 
 const bib = readFileSync(new URL('../examples/refs/paper.bib', import.meta.url), 'utf8')
 const command = (query: string) => format(search(query), 'keys', '')
+
+test('본문 자동완성은 커서 앞의 키로만 검색하고 빈 괄호에서는 모든 키를 보여 준다', () => {
+  load(`@misc{zlee,title={Lee}}
+    @misc{lee2025,title={Gamma}}
+    @misc{lee,title={Beta}}
+    @misc{Lee2023,title={Lee}}
+    @misc{lee2024,title={Alpha}}`)
+  const keys = (left: string, right = '}') => format(complete(left, right).matches, 'keys', '')
+  assert.equal(keys('내용 \\cite{'), 'Lee2023,lee,lee2024,lee2025,zlee')
+  assert.equal(keys('내용 \\cite{lee'), 'lee,lee2024,lee2025')
+  assert.equal(keys('₩cite[4-5]{Lee'), 'Lee2023')
+  assert.equal(keys('￦cite{lee202', '} 이후 \\cite{zlee}'), 'lee2024,lee2025')
+  const miss = complete('\\cite{없는키', '}')
+  assert.equal(miss.inside, true)
+  assert.deepEqual(miss.matches, [])
+  for (const left of ['본문', '\\cite{lee}', '\\references{', '\\\\cite{', '\\cite{abc\n', '\\cite']) {
+    assert.equal(complete(left, '}').inside, false)
+  }
+  assert.throws(() => complete('\\cite{lee', ''), /닫는 중괄호/)
+})
+
+test('여러 문헌 중 커서가 놓인 키만 대체하고 다른 키와 공백을 보존한다', () => {
+  load(bib)
+  const left = '앞 \\cite{park2021,  le'
+  const right = 'eOLD , 김2024} 뒤'
+  const c = complete(left, right)
+  assert.equal(c.prefix, 'le')
+  assert.equal(c.suffix, 'eOLD')
+  const inserted = format(c.matches, 'keys', '')
+  assert.equal(left.slice(0, -c.prefix.length) + inserted + right.slice(c.suffix.length),
+    '앞 \\cite{park2021,  lee2025 , 김2024} 뒤')
+  assert.equal(format(complete('\\cite{park2021, ', ',김2024}').matches, 'keys', ''), 'lee2025,김2024b')
+  const decomposed = '김'.normalize('NFD')
+  const korean = complete('\\cite{' + decomposed, '}')
+  assert.equal(korean.prefix, decomposed)
+  assert.equal(format(korean.matches, 'keys', ''), '김2024,김2024b')
+})
 
 test('한글 경로, 키와 쪽 범위가 도우미에서 CLI까지 보존된다', () => {
   const rows = load('\uFEFF' + bib)

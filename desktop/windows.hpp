@@ -9,6 +9,8 @@ struct Target {
     std::wstring title;
     static Target capture();
     bool current() const;
+    bool active() const;
+    RECT caretRect() const;
     bool focus() const;
     bool paste(DWORD clipboardSequence) const;
 };

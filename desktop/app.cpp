@@ -1,4 +1,7 @@
+#include "drawing.hpp"
 #include "engine.hpp"
+#include "manuscript.hpp"
+#include "suggestions.hpp"
 #include "windows.hpp"
 #include <commctrl.h>
 #include <imm.h>
@@ -10,6 +13,7 @@
 #include <stdexcept>
 
 using namespace std;
+using namespace drawing;
 
 namespace {
 constexpr wchar_t appClass[] = L"RhwpCitationPicker";
@@ -17,12 +21,11 @@ constexpr wchar_t product[] = L"rhwp citation  ·  인용 검색";
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT popup = WM_APP + 2;
 constexpr UINT pasteTimer = 1;
-constexpr COLORREF ink = RGB(32, 48, 44), green = RGB(21, 87, 70), muted = RGB(86, 108, 101);
-constexpr COLORREF pale = RGB(232, 244, 238), line = RGB(219, 229, 224), white = RGB(255, 255, 255);
-constexpr COLORREF red = RGB(161, 46, 27);
+constexpr UINT shortcutTimer = 2;
+constexpr int completionHotkey = 21;
 
 enum Id { Search = 101, List, Clear, Open, Reload, Hotkey, Mode, Locator, Preview, Copy, Submit, Empty };
-enum TrayId { ShowPicker = 801, SelectFile, AutoPaste, CloseApp };
+enum TrayId { ShowPicker = 801, SelectFile, AutoPaste, CloseApp, SelectShortcut = 810 };
 struct Shortcut { const wchar_t* text; UINT modifiers; UINT key; };
 const Shortcut shortcuts[] = {
     {L"Ctrl + Alt + C", MOD_CONTROL | MOD_ALT, 'C'},
@@ -30,25 +33,17 @@ const Shortcut shortcuts[] = {
     {L"Ctrl + Shift + F9", MOD_CONTROL | MOD_SHIFT, VK_F9},
     {L"Ctrl + Alt + Space", MOD_CONTROL | MOD_ALT, VK_SPACE},
 };
+const Shortcut completionKeys[] = {
+    {L"Ctrl + Alt + Shift + C", MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'C'},
+    {L"Ctrl + Alt + Shift + J", MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'J'},
+    {L"Ctrl + Alt + Shift + F9", MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F9},
+};
 
 wstring textOf(HWND h) {
     wstring value(GetWindowTextLengthW(h) + 1, 0);
     int length = GetWindowTextW(h, value.data(), (int)value.size());
     value.resize(length);
     return value;
-}
-
-void fill(HDC dc, RECT r, COLORREF color) {
-    SetDCBrushColor(dc, color);
-    FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
-}
-
-void label(HDC dc, RECT rect, const wstring& text, HFONT font, COLORREF color, UINT align = DT_LEFT) {
-    auto old = SelectObject(dc, font);
-    SetTextColor(dc, color);
-    SetBkMode(dc, TRANSPARENT);
-    DrawTextW(dc, text.c_str(), (int)text.size(), &rect, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-    SelectObject(dc, old);
 }
 
 bool composing(HWND h) {
@@ -90,6 +85,18 @@ class Picker {
         ULONGLONG start = 0;
         bool restoring = false;
     } pending;
+    int completionKey = -1;
+    enum class Step { Idle, Search, Inspect, Menu, Return, Apply };
+    struct ShortcutJob {
+        Step step = Step::Idle;
+        HWND source = nullptr;
+        Target target;
+        Caret caret;
+        Completion query{};
+        ULONGLONG start = 0;
+        int row = -1;
+    } shortcutJob;
+    Suggestions suggestions;
 
     wstring filename, status, output;
     Fingerprint fingerprint;
@@ -160,6 +167,8 @@ class Picker {
         label(dc, {px(19),px(9),width - px(355),px(46)}, title, bold, green);
         wstring info = L"문헌 " + to_wstring(matches.size()) + L" / " + to_wstring(rows.size());
         if (!chosen.empty()) info += L"    ·    " + to_wstring(chosen.size()) + L"편 선택";
+        if (usePaste && completionKey >= 0)
+            info += wstring(L"     ·     본문 자동완성  ") + completionKeys[completionKey].text;
         label(dc, {px(20),px(93),width - px(118),px(125)}, info, small, muted);
         if (mode != 1) label(dc, {px(156),b + px(8),px(204),b + px(44)}, mode == 2 ? L"경로" : L"쪽", small, ink, DT_RIGHT);
         if (mode != 2) {
@@ -168,6 +177,7 @@ class Picker {
         }
         wstring hint = status;
         if (hint.empty() && hotkey < 0) hint = L"단축키를 등록하지 못했습니다. 위에서 다른 조합을 선택하세요.";
+        if (hint.empty() && completionKey < 0) hint = L"알림 영역의 자동완성 단축키 메뉴에서 다른 키 조합을 선택하세요.";
         if (hint.empty()) hint = L"↑↓ 이동     Ctrl+Space 선택     Enter 적용     Esc 숨기기     Ctrl+Q 종료";
         label(dc, {px(19),b + px(115),width - px(18),height - px(5)}, hint, small, error || hotkey < 0 ? red : muted);
         EndPaint(window, &ps);
@@ -268,7 +278,7 @@ class Picker {
         } else SetFocus(control(Search));
     }
 
-    void load(const wstring& path) {
+    void load(const wstring& path, bool focusSearch = true) {
         if (path.empty()) return;
         auto full = filesystem::absolute(path);
         if (_wcsicmp(full.extension().c_str(), L".bib") != 0) {
@@ -300,7 +310,7 @@ class Picker {
         filter();
         EnableWindow(control(Reload), TRUE);
         if (!failure.empty()) message(failure, true);
-        SetFocus(control(Search));
+        if (focusSearch) SetFocus(control(Search));
     }
 
     void toggle(int index) {
@@ -338,6 +348,7 @@ class Picker {
 
     void show(bool shortcut) {
         if (modal || pending.sequence) return;
+        stopShortcut();
         target = shortcut && usePaste ? Target::capture() : Target{};
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         ShowWindow(window, SW_SHOW);
@@ -418,6 +429,122 @@ class Picker {
         SendMessageW(control(Hotkey), CB_SETCURSEL, hotkey < 0 ? index : hotkey, 0);
     }
 
+    void setCompletionKey(int index) {
+        if (index == completionKey || index < 0 || index >= (int)size(completionKeys)) return;
+        const auto& key = completionKeys[index];
+        if (RegisterHotKey(window, completionHotkey + index, key.modifiers | MOD_NOREPEAT, key.key)) {
+            if (completionKey >= 0) UnregisterHotKey(window, completionHotkey + completionKey);
+            completionKey = index;
+            remember(L"CompletionHotkey", to_wstring(index));
+            InvalidateRect(window, nullptr, FALSE);
+        } else {
+            notify(L"자동완성 단축키가 사용 중입니다. 알림 영역의 자동완성 단축키 메뉴에서 다른 조합을 선택하세요.");
+        }
+    }
+
+    void stopShortcut(const wstring& warning = {}) {
+        KillTimer(window, shortcutTimer);
+        suggestions.close();
+        shortcutJob = {};
+        if (!warning.empty()) notify(warning);
+    }
+
+    void waitForKeys(Step next) {
+        shortcutJob.step = next;
+        shortcutJob.start = GetTickCount64();
+        if (!SetTimer(window, shortcutTimer, 20, nullptr)) stopShortcut(L"단축키를 처리할 수 없습니다.");
+    }
+
+    void startCompletion() {
+        if (shortcutJob.step == Step::Menu) { waitForKeys(Step::Return); return; }
+        if (shortcutJob.step != Step::Idle || busy) return;
+        auto document = Target::capture();
+        if (!document.window) return;
+        if (!usePaste) { notify(L"알림 영역에서 한글 자동 삽입을 켜면 자동완성을 사용할 수 있습니다."); return; }
+        shortcutJob.target = std::move(document);
+        waitForKeys(Step::Inspect);
+    }
+
+    void chooseCompletion(HWND source, int index) {
+        if (shortcutJob.step != Step::Menu || suggestions.handle() != source) return;
+        if (index == Suggestions::lostFocus || GetForegroundWindow() != source) { stopShortcut(); return; }
+        if (index >= 0 && (size_t)index < shortcutJob.query.matches.size()) shortcutJob.row = shortcutJob.query.matches[index];
+        waitForKeys(Step::Return);
+    }
+
+    void inspectCaret() {
+        auto& job = shortcutJob;
+        job.caret = readCaret(job.target);
+        job.query = engine.complete(job.caret.before, job.caret.after);
+        if (!job.query.inside) {
+            insertTemplate(job.target, job.caret);
+            stopShortcut();
+            return;
+        }
+        Fingerprint current;
+        if (!filename.empty() && (rows.empty() || !current.read(filename) || !fingerprint.same(current))) {
+            load(filename, false);
+            if (rows.empty()) { stopShortcut(status); return; }
+            job.query = engine.complete(job.caret.before, job.caret.after);
+        }
+        if (rows.empty()) {
+            show(false);
+            message(L"자동완성에 사용할 .bib 파일을 열고 한글에서 다시 단축키를 누르세요.");
+            return;
+        }
+        const auto caret = job.target.caretRect();
+        if (!job.target.active()) { stopShortcut(); return; }
+        job.step = Step::Menu;
+        suggestions.show(window, job.target.window, caret, rows, job.query);
+    }
+
+    void shortcutTick() {
+        auto& job = shortcutJob;
+        if (job.step == Step::Idle || job.step == Step::Menu) return;
+        if (GetTickCount64() - job.start > 1800) { stopShortcut(); return; }
+        if (job.step == Step::Search) {
+            // Let the editor receive the key-up events for the whole chord.
+            // Otherwise it may still treat Ctrl+V as Ctrl+Alt+V on return.
+            if (modal || pending.sequence || hotkey < 0 || GetForegroundWindow() != job.source) {
+                stopShortcut();
+                return;
+            }
+            if (!keysUp() || (GetAsyncKeyState(shortcuts[hotkey].key) & 0x8000)) return;
+            if (job.source == window) { stopShortcut(); hide(); }
+            else show(true);
+            return;
+        }
+        if (!job.target.current()) { stopShortcut(); return; }
+        if (!keysUp() || (GetAsyncKeyState(completionKeys[completionKey].key) & 0x8000)) return;
+        if (job.step == Step::Return) {
+            if (GetForegroundWindow() != suggestions.handle() || !job.target.focus()) {
+                stopShortcut();
+                return;
+            }
+            // Wait for the document's input queue to regain focus. Destroying
+            // the active popup here can block the target's activation.
+            job.step = Step::Apply;
+            job.start = GetTickCount64();
+            return;
+        }
+        if (job.step == Step::Apply && !job.target.active()) {
+            HWND foreground = GetForegroundWindow();
+            if (foreground && foreground != job.target.window && foreground != suggestions.handle()) stopShortcut();
+            return;
+        }
+        KillTimer(window, shortcutTimer);
+        if (!job.target.active()) { stopShortcut(); return; }
+        if (job.step == Step::Inspect) { inspectCaret(); return; }
+        if (job.row < 0) { stopShortcut(); return; }
+        Fingerprint current;
+        if (!current.read(filename) || !fingerprint.same(current)) {
+            stopShortcut(L"서지가 변경돼 입력을 중단했습니다. 다시 단축키를 누르세요.");
+            return;
+        }
+        completeKey(job.target, job.caret, job.query.prefix, job.query.suffix, rows.at(job.row).key);
+        stopShortcut();
+    }
+
     void installTray() {
         tray.cbSize = sizeof(tray);
         tray.hWnd = window;
@@ -434,6 +561,10 @@ class Picker {
         AppendMenuW(menu, MF_STRING, ShowPicker, L"인용 검색");
         AppendMenuW(menu, MF_STRING, SelectFile, L"서지 열기…");
         AppendMenuW(menu, MF_STRING | (usePaste ? MF_CHECKED : 0), AutoPaste, L"한글에서 호출하면 자동 삽입");
+        HMENU keys = CreatePopupMenu();
+        for (int i = 0; i < (int)size(completionKeys); ++i)
+            AppendMenuW(keys, MF_STRING | (i == completionKey ? MF_CHECKED : 0), SelectShortcut + i, completionKeys[i].text);
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)keys, L"자동완성 단축키");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, CloseApp, L"종료");
         POINT point;
@@ -444,6 +575,8 @@ class Picker {
         PostMessageW(window, WM_NULL, 0, 0);
         if (command == ShowPicker) show(false);
         if (command == SelectFile) { show(false); choose(); }
+        if (command >= SelectShortcut && command < SelectShortcut + (int)size(completionKeys))
+            setCompletionKey(command - SelectShortcut);
         if (command == AutoPaste) {
             usePaste = !usePaste;
             remember(L"AutoPaste", usePaste ? L"1" : L"0");
@@ -489,6 +622,7 @@ class Picker {
         setShortcut(clamp(_wtoi(setting(L"Hotkey").c_str()), 0, (int)size(shortcuts) - 1));
         DragAcceptFiles(window, TRUE);
         installTray();
+        setCompletionKey(clamp(_wtoi(setting(L"CompletionHotkey").c_str()), 0, (int)size(completionKeys) - 1));
         fonts();
         layout();
         busy = false;
@@ -512,6 +646,7 @@ class Picker {
     }
 
     bool handleInput(MSG& msg) {
+        if (suggestions.input(msg)) return true;
         if (modal || (msg.hwnd != window && !IsChild(window, msg.hwnd))) return false;
         int id = GetDlgCtrlID(msg.hwnd);
         if (id == List && (msg.message == WM_LBUTTONDOWN || msg.message == WM_LBUTTONDBLCLK) &&
@@ -599,6 +734,7 @@ class Picker {
             }
             break;
         case WM_DROPFILES: {
+            stopShortcut();
             HDROP drop = (HDROP)wp;
             vector<wchar_t> name(32768);
             if (DragQueryFileW(drop, 0xffffffff, nullptr, 0) == 1)
@@ -610,16 +746,27 @@ class Picker {
         }
         case WM_HOTKEY:
             if (!modal && !pending.sequence) {
-                if (GetForegroundWindow() == window) hide();
-                else show(true);
+                if (completionKey >= 0 && wp == (WPARAM)(completionHotkey + completionKey)) {
+                    startCompletion();
+                } else if (hotkey >= 0 && wp == (WPARAM)(1 + hotkey) && shortcutJob.step == Step::Idle) {
+                    shortcutJob.source = GetForegroundWindow();
+                    waitForKeys(Step::Search);
+                }
             }
             return 0;
-        case WM_TIMER: if (wp == pasteTimer) tick(); return 0;
+        case Suggestions::finished: chooseCompletion((HWND)lp, (int)wp); return 0;
+        case WM_TIMER:
+            if (wp == pasteTimer) tick();
+            if (wp == shortcutTimer) {
+                try { shortcutTick(); }
+                catch (const exception& e) { stopShortcut(wide(e.what())); }
+            }
+            return 0;
         case popup: show(false); return 0;
         case trayMessage:
             if (!modal && !pending.sequence) {
                 if (lp == WM_LBUTTONUP) show(false);
-                if (lp == WM_RBUTTONUP) trayMenu();
+                if (lp == WM_RBUTTONUP) { stopShortcut(); trayMenu(); }
             }
             return 0;
         case WM_CLOSE:
@@ -627,6 +774,8 @@ class Picker {
             else DestroyWindow(window);
             return 0;
         case WM_DESTROY:
+            stopShortcut();
+            if (completionKey >= 0) UnregisterHotKey(window, completionHotkey + completionKey);
             if (hotkey >= 0) UnregisterHotKey(window, 1 + hotkey);
             if (haveTray) Shell_NotifyIconW(NIM_DELETE, &tray);
             PostQuitMessage(0);
@@ -676,7 +825,8 @@ public:
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             try {
                 if (handleInput(msg)) continue;
-                if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window, &msg)) continue;
+                if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && !suggestions.handle() &&
+                    IsDialogMessageW(window, &msg)) continue;
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             } catch (const exception& e) { message(wide(e.what()), true); }

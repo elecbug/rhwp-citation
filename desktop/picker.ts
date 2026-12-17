@@ -53,6 +53,27 @@ export function search(query: string) {
   return exact.concat(prefixes, others)
 }
 
+// Unlike the search window, inline completion is case-sensitive and only
+// matches the current BibTeX key. Keep original UTF-16 lengths for HWP.
+export function complete(before: string, after: string) {
+  const left = /(?<![\\₩￦])[\\₩￦]cite(?:\[[^\[\]\r\n]*\])?\{([^{}\r\n]*)$/u.exec(before)
+  if (!left) return { inside: false, prefix: '', suffix: '', matches: [] }
+  const right = /^([^{}\r\n]*)\}/u.exec(after)
+  if (!right) throw new Error('인용 명령의 닫는 중괄호를 확인하세요.')
+  const preceding = left[1].split(',')
+  const following = right[1].split(',')
+  const prefix = preceding.pop()!.trimStart()
+  const suffix = following.shift()!.trimEnd()
+  const otherKeys = new Set([...preceding, ...following].map(key => key.trim().normalize('NFC')))
+  const term = prefix.normalize('NFC')
+  const matches: number[] = []
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].key.startsWith(term) && !otherKeys.has(rows[i].key)) matches.push(i)
+  }
+  matches.sort((a, b) => rows[a].key < rows[b].key ? -1 : rows[a].key > rows[b].key ? 1 : 0)
+  return { inside: true, prefix, suffix, matches }
+}
+
 export function format(indices: number[], mode: string, value: string) {
   if (mode === 'references') {
     const path = value.trim().replace(/[\\₩￦]/gu, '/')

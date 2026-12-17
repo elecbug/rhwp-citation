@@ -54,6 +54,10 @@
 
 [Windows용 검색 도우미](desktop/README.md)는 한글과 함께 실행하는 x64 프로그램입니다. `rhwp-cite-win64.zip`을 풀고 `rhwp-cite.exe`를 실행해 UTF-8 `.bib`을 한 번 선택하세요. 한글의 일반 본문에서 **Ctrl+Alt+C**를 누르고 저자, 제목, 연도, 키 또는 DOI를 검색한 다음 Enter를 누르면 `\cite{키}`가 들어갑니다.
 
+**본문에서 바로 자동완성**하려면 도우미를 Esc로 숨기고 **Ctrl+Alt+Shift+C**를 누르세요. `\cite{}`가 들어가며 커서가 중괄호 안에 놓입니다. 그 자리에서 같은 단축키를 한 번 더 누르면 전체 키가, `lee`를 먼저 입력하고 누르면 `lee`로 시작하는 키만 나타납니다. **↑↓**로 이동한 뒤 **Enter**를 누르거나 원하는 항목을 클릭하세요. **Esc**로 취소합니다. [자동완성 단축키 설정과 사용 조건](desktop/README.md#본문에서-키-자동완성)을 확인하세요.
+
+기존 **Ctrl+Alt+C** 검색창에서는 다음 기능을 사용할 수 있습니다.
+
 - **Ctrl+Space**로 여러 편을 순서대로 고릅니다. 한 편만 선택했을 때 **Ctrl+L**로 쪽 번호를 넣습니다.
 - **Ctrl+1**은 `\cite`, **Ctrl+2**는 키만, **Ctrl+3**은 `\references` 표지입니다. 표지의 파일 경로는 원고 폴더 기준입니다.
 - **Shift+Enter**로 복사만 할 수 있습니다. 자동 삽입은 한글(`Hwp.exe`)에서 단축키로 연 경우에만 시도합니다. [창 전환](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)이나 [권한 차이](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)로 자동 삽입이 안 되면 원하는 위치에서 Ctrl+V를 사용하세요. 이전 클립보드 내용은 대체됩니다.
