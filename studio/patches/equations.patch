@@ -1,0 +1,110 @@
+diff --git a/src/renderer/equation/canvas_render.rs b/src/renderer/equation/canvas_render.rs
+index 35d29b80..3359c01c 100644
+--- a/src/renderer/equation/canvas_render.rs
++++ b/src/renderer/equation/canvas_render.rs
+@@ -105,6 +105,7 @@ fn render_box(
+                 let fallback = ctx.source_covers.and_then(|covers| {
+                     super::hancom_glyphs::source_fallback_glyph(run.font_family, glyph, covers)
+                 });
++                let (fs, dx, dy) = super::hancom_glyphs::fallback_geometry(fallback, fs, lb.width);
+                 let glyph = if let Some((semantic, intrinsic_italic)) = fallback {
+                     // 글자 크기는 원 face와 같은 정밀도로 둔다. 소문자 PUA의 내재 기울임만 옮긴다.
+                     ctx.set_font(&format!(
+@@ -127,8 +128,8 @@ fn render_box(
+                     0.0,
+                     -shear,
+                     1.0,
+-                    x + offset,
+-                    y + lb.baseline + run.baseline_shift,
++                    x + offset + dx,
++                    y + lb.baseline + run.baseline_shift + dy,
+                 );
+                 let _ = ctx.fill_text(&glyph.to_string(), 0.0, 0.0);
+                 ctx.restore();
+diff --git a/src/renderer/equation/hancom_glyphs.rs b/src/renderer/equation/hancom_glyphs.rs
+index 55c6dee8..37d0ab14 100644
+--- a/src/renderer/equation/hancom_glyphs.rs
++++ b/src/renderer/equation/hancom_glyphs.rs
+@@ -208,6 +208,27 @@ pub(crate) fn source_fallback_glyph(
+     semantic_fallback_glyph(family, encoded).filter(|_| !source_covers(family, encoded))
+ }
+
++/// 한글의 큰 연산자를 Latin Modern Math로 대체할 때만 적용한다.
++/// big_op_geometry의 원본 잉크 범위는 기준선 위 2..702/1024em이고,
++/// 공개 글꼴의 ascent와 descent는 각각 0.75em, 0.25em이다.
++/// 같은 칸에 그리도록 Canvas와 인쇄 SVG에 크기와 원점 이동량을 함께 준다.
++pub(super) fn fallback_geometry(
++    fallback: Option<(char, bool)>,
++    fs: f64,
++    width: f64,
++) -> (f64, f64, f64) {
++    let symbol = match fallback {
++        Some(('∑', _)) => "∑",
++        Some(('∏', _)) => "∏",
++        _ => return (fs, 0.0, 0.0),
++    };
++    let advance = super::layout::estimate_text_width(symbol, 1.0, false);
++    let size = (fs * 700.0 / 1024.0).min(width / advance);
++    let dx = (width - size * advance) * 0.5;
++    let dy = -fs * 2.0 / 1024.0 - size * 0.25;
++    (size, dx, dy)
++}
++
+ const HANCOM_EQN_FAMILY: &str = "HancomEQN";
+
+ /// 기울임이 윤곽 자체에 있는 단일 변수의 런과 원 코드, 공개 문자.
+diff --git a/src/renderer/equation/mod.rs b/src/renderer/equation/mod.rs
+index e40f5403..05bd07aa 100644
+--- a/src/renderer/equation/mod.rs
++++ b/src/renderer/equation/mod.rs
+@@ -541,11 +541,8 @@ pub(crate) fn layout_for_paint(
+         // 다시 적용하면 기준선만 편집해도 같은 수식 프로그램이 이동한다.
+         return result;
+     }
+-    let scale = stored_vertical_scale(
+-        super::hwpunit_to_px(flow_height_hwp(equation) as i32, dpi),
+-        result.height,
+-        fs,
+-    );
++    let height = super::hwpunit_to_px(flow_height_hwp(equation) as i32, dpi);
++    let scale = stored_vertical_scale(height, result.height, fs);
+     if scale == 1.0
+         && equation.uses_hyhwpeq_font()
+         && logical_font_frame::dyad_font_line(&result, fs)
+@@ -555,6 +552,18 @@ pub(crate) fn layout_for_paint(
+         return result;
+     }
+     result.y = inline_baseline_px(equation, &result, dpi) / scale - result.baseline;
++    // 수식 삽입 시 구조별 기준선이 없을 때 85%를 쓴다. 이 값을
++    // 여러 줄 높이의 수식 안에 다시 적용하면 아래 첨자가 다음 줄을 덮는다.
++    // 호스트의 기준선과 원고는 유지하고, 내부 이동만 남은 여백으로 제한한다.
++    if equation.common.treat_as_char
++        && !equation.common.size_protect
++        && equation.baseline == 85
++        && (equation.uses_hyhwpeq_font() || equation.font_name.eq_ignore_ascii_case("HancomEQN"))
++        && height > fs
++        && result.height > fs
++    {
++        result.y = result.y.min((height - result.height).max(0.0));
++    }
+     result
+ }
+
+diff --git a/src/renderer/equation/svg_render.rs b/src/renderer/equation/svg_render.rs
+index d49c113c..d98845ae 100644
+--- a/src/renderer/equation/svg_render.rs
++++ b/src/renderer/equation/svg_render.rs
+@@ -82,11 +82,11 @@ fn render_box(
+                 let fallback = svg.source_covers.and_then(|covers| {
+                     super::hancom_glyphs::source_fallback_glyph(run.font_family, glyph, covers)
+                 });
+-                // Keep the producer's origin, baseline, size, and shear for either face.
++                let (fs, dx, dy) = super::hancom_glyphs::fallback_geometry(fallback, fs, lb.width);
+                 let _ = write!(
+                     svg.content,
+                     "<text x=\"0\" y=\"0\" transform=\"matrix(1 0 {} 1 {:.2} {:.2})\" font-size=\"{:.2}\" fill=\"{}\"",
+-                    -shear, x + offset, y + lb.baseline + run.baseline_shift, fs, color,
++                    -shear, x + offset + dx, y + lb.baseline + run.baseline_shift + dy, fs, color,
+                 );
+                 let display = if let Some((semantic, intrinsic_italic)) = fallback {
+                     svg.content.push_str(EQ_FONT_FAMILY);

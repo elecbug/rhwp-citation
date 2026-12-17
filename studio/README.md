@@ -33,6 +33,8 @@
 
 ## 서지 및 호환성
 
+- **수식**은 원래 글꼴의 글리프를 사용할 수 없을 때 rhwp가 대응 문자를 찾아 동봉된 Latin Modern Math로 표시합니다. 수식의 글꼴 이름과 스크립트는 그대로 둡니다. 별도 글꼴 설치는 필요 없습니다. 한글 수식과 다른 형식으로 삽입한 OLE 개체의 표시는 다를 수 있습니다.
+- **그림이 있는 다단**에서는 줄 간격을 포함해 다음 줄의 위치를 계산합니다. 문단에 붙은 자리 차지 그림은 그림이 들어갈 공간을 먼저 확보하고 본문을 나눕니다. 인용 번호 길이나 참고문헌 분량에 따라 원본과 조판본의 쪽 나눔은 달라질 수 있습니다.
 - 서지는 원본에 포함되지 않습니다. 원본을 다른 폴더로 옮기거나 예제를 복사해 쓸 때 `\references`의 상대 경로도 유지하세요. 예제 서지는 `resources/app/example/refs/paper.bib`입니다.
 - 원고 폴더 밖에 있는 서지는 **서지 열기**에서 직접 선택합니다. 표지에 적힌 파일명과 같은 `.bib`을 선택하세요. 열린 서지가 변경되면 다시 읽습니다. 파일을 찾지 못한 뒤 새로 만들었다면 서지 이름 옆 새로고침을 누르세요.
 - 문법 오류, 누락된 키 또는 저장 중 내용 손실이 있으면 이전 조판본을 내보낼 수 없습니다. 인용 오류를 고치는 동안 원고 자체는 저장할 수 있습니다. 지원 범위는 CLI와 같이 일반 본문입니다. 표, 글상자, 각주, 머리말 등의 인용은 본문으로 옮기세요.
@@ -51,7 +53,9 @@ npm run studio:build
 npm run studio:test
 ~~~
 
-- `studio:setup`은 [rhwp v0.9.2](https://github.com/edwardkim/rhwp/tree/v0.9.2)의 고정 커밋에서 필요한 소스와 글꼴을 받고 별도 잠금 파일로 Studio 의존성을 준비합니다. 시작 및 빌드 명령도 필요한 경우 준비를 수행합니다. 첫 다운로드에는 네트워크가 필요합니다.
+- `studio:setup`은 [rhwp의 고정 커밋 f585f7f4](https://github.com/edwardkim/rhwp/tree/f585f7f4fae0d212b25858671fc8475d0bb698b9)에서 Studio와 문서 엔진 소스, 글꼴을 받습니다. [로컬 패치](patches)를 적용한 뒤 Rust 1.93.1과 wasm-bindgen 0.2.127로 WebAssembly를 빌드합니다. 편집기, 미리보기, 인용 조판 작업이 이 엔진을 함께 사용합니다.
+- 처음에는 인터넷 연결과 몇 GB의 디스크 공간이 필요합니다. `studio:setup`을 생략해도 실행 및 빌드 명령이 자동으로 준비합니다. 도구와 빌드 결과는 `studio/build/`에 두며 전역 Rust 설정과 PATH를 바꾸지 않습니다. 소스나 패치 버전이 바뀌면 새로 빌드합니다. 배포 ZIP을 실행할 때는 이 과정이 필요 없습니다.
+- Windows x64는 GNU용 Rust를 자동으로 받습니다. Linux에서는 C 링커가 필요합니다. Ubuntu라면 `build-essential`을 설치하세요. macOS에서는 Xcode 명령줄 도구를 준비하세요.
 - `studio`는 개발 시스템에서 앱을 엽니다. `studio:build`는 Windows x64용 `studio/out/rhwp-citation-studio-win64.zip`을 만듭니다. Windows용 Electron의 체크섬을 검사하고 동일한 앱과 로컬 자산을 묶습니다.
-- `studio:test`는 GUI가 있는 환경에서 실행합니다. Linux 가상 화면에서는 `xvfb-run -a npm run studio:test`를 사용할 수 있습니다. 테스트 원고와 프로필은 임시 폴더에서만 다룹니다.
-- [Studio 데스크톱 호스트](https://github.com/edwardkim/rhwp/blob/v0.9.2/rhwp-studio/DESKTOP_HOST.md)와 내장 플러그인 API를 사용합니다. 앱과 제3자 고지는 배포본의 `resources/app/licenses`, `resources/app/ui/fonts/licenses` 및 ZIP 최상위 Electron 라이선스 파일에 있습니다.
+- `studio:test`는 GUI가 있는 환경에서 실행합니다. Linux 가상 화면에서는 `xvfb-run -a npm run studio:test`를 사용할 수 있습니다. 임시 원고로 수식 표시와 저장, 다단의 본문 경계와 누락, 그림 겹침, 인용 편집과 저장을 검사합니다.
+- [Studio 데스크톱 호스트](https://github.com/edwardkim/rhwp/blob/f585f7f4fae0d212b25858671fc8475d0bb698b9/rhwp-studio/DESKTOP_HOST.md)와 내장 플러그인 API를 사용합니다. 앱과 제3자 고지는 배포본의 `resources/app/licenses`, `resources/app/ui/fonts/licenses` 및 ZIP 최상위 Electron 라이선스 파일에 있습니다.

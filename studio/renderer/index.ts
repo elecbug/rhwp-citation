@@ -1,4 +1,5 @@
 import { HwpDocument } from '@rhwp/core'
+import { loadWebFonts } from '@/core/font-loader'
 import { compose, type Plan } from './composition.ts'
 import { utf8 } from '../../src/compiler.ts'
 import { charCount, normalizePath } from '../../src/markers.ts'
@@ -254,7 +255,11 @@ async function run(action: () => Promise<CommandResult>): Promise<CommandResult>
 
 async function start(state: State) {
   try {
-    await window.rhwpStudio.plugins.load('citation')
+    // Equations need not declare their fallback in the document font list.
+    await Promise.all([
+      window.rhwpStudio.plugins.load('citation'),
+      loadWebFonts(['Latin Modern Math'], undefined, { disableExternalWebFonts: true }),
+    ])
     ready = true
     current = state
     if (state.dirty) {

@@ -1,49 +1,48 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
 import { build, normalizePath } from 'vite'
 import { unzipSync, zipSync } from 'fflate'
 import { createCanvas } from '@napi-rs/canvas'
 
-// Only this opt-in build needs Git, Studio, or Electron. Reuse the exact WASM
-// package that powers the CLI, without compiling Rust or tracking a fork.
-const version = '0.9.2'
-const commit = 'c5208776a4d6c53eb228ad240a5253f79934eb19'
+import { core, prepareEngine, upstream, version } from './engine.mjs'
+
 const here = import.meta.dirname
 const root = resolve(here, '..')
 const ui = join(here, 'renderer')
 const work = join(here, 'build')
-const upstream = join(work, 'upstream')
 const studio = join(upstream, 'rhwp-studio')
 const app = join(work, 'app')
 const assets = join(work, 'public')
 const require = createRequire(import.meta.url)
 const pkg = require('./package.json')
-const core = join(root, 'node_modules/@rhwp/core')
 const mode = process.argv[2]
 const options = { cwd: here, stdio: 'inherit' }
 
 function prepare() {
-  if (require('@rhwp/core/package.json').version !== version) throw new Error('Studio와 @rhwp/core의 버전이 다릅니다.')
-  mkdirSync(work, { recursive: true })
-  if (!existsSync(join(upstream, '.git'))) {
-    execFileSync('git', ['clone', '--filter=blob:none', '--depth=1', '--branch', 'v' + version, '--single-branch',
-      '--no-checkout', 'https://github.com/edwardkim/rhwp.git', upstream], options)
-  }
-  const git = (...args) => execFileSync('git', ['-C', upstream, ...args], { encoding: 'utf8' }).trim()
-  if (git('rev-parse', 'HEAD') !== commit) throw new Error('rhwp Studio의 고정 커밋을 확인하세요.')
-  if (!existsSync(join(studio, 'src/main.ts')) || !existsSync(join(upstream, 'src/renderer/square_gradient.sksl'))) {
-    git('sparse-checkout', 'set', 'rhwp-studio/src', 'rhwp-studio/public', 'assets/fonts', 'rhwp-shared', 'npm/editor', 'src/renderer')
-    git('checkout', '--detach', commit)
-  }
   const lock = createHash('sha256').update(readFileSync(join(here, 'package-lock.json'))).digest('hex')
   const marker = join(here, 'node_modules/.studio-lock')
   if (!existsSync(marker) || readFileSync(marker, 'utf8') !== lock ||
       !existsSync(join(here, 'node_modules/electron/index.js'))) {
     execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], options)
     writeFileSync(marker, lock)
+  }
+}
+
+// Match rhwp's scripts/prepare_release_notices.py at the same revision as WASM.
+function engineNotices(dir) {
+  cpSync(join(upstream, 'LICENSE'), join(dir, 'LICENSE'))
+  const files = globSync([
+    'THIRD_PARTY_LICENSES.md', 'data/font-metrics/nimbus-roman/URW-FONT-NOTICE.txt',
+    'licenses/**/*', 'assets/licenses/**/*', 'assets/fonts/licenses/**/*',
+    'assets/fonts/{*-OFL,*-LICENSE,MANIFEST-*}.txt',
+    'vendor/**/{LICENSE*,LICENCE*,NOTICE*,COPYING*,README.ijg,RHWP_PATCHES.md,UPSTREAM.json,UPSTREAM_FILES.json}',
+  ], { cwd: upstream })
+  for (const name of files) {
+    const path = join(upstream, name)
+    if (lstatSync(path).isFile()) cpSync(path, join(dir, 'notices', name))
   }
 }
 
@@ -116,6 +115,8 @@ async function bundle() {
     },
     resolve: { alias: {
       '@': join(studio, 'src'), '@wasm': core, '@citation': ui, '../../pkg/rhwp.js': join(core, 'rhwp.js'),
+      // Editor, citation worker and preview must share one pagination engine.
+      '@rhwp/core': join(core, 'rhwp.js'),
       '#csl-styles': join(root, 'styles/browser.ts'),
     } },
     plugins: [{
@@ -143,7 +144,7 @@ async function bundle() {
       outDir: join(app, 'ui'), emptyOutDir: true, target: 'es2024', chunkSizeWarningLimit: 3400,
       rolldownOptions: {
         output: { codeSplitting: { groups: [
-          { name: 'rhwp', test: /node_modules[\\/]@rhwp[\\/]/ },
+          { name: 'rhwp', test: /[\\/]pkg[\\/]rhwp\.js$/ },
           { name: 'citeproc', test: /node_modules[\\/]citeproc[\\/]/ },
         ] } },
       },
@@ -151,12 +152,14 @@ async function bundle() {
   })
   const licenseDir = join(app, 'licenses')
   cpSync(join(root, 'LICENSE'), join(licenseDir, 'LICENSE'))
+  engineNotices(join(licenseDir, '@rhwp/core'))
   for (const name of ['LICENSE', 'THIRD_PARTY_LICENSES.md']) cpSync(join(upstream, name), join(licenseDir, 'rhwp', name))
   for (const name of readdirSync(join(root, 'styles')).filter(name => /\.(md|csl)$/.test(name))) {
     cpSync(join(root, 'styles', name), join(licenseDir, 'styles', name))
   }
   const packages = Object.entries(require('../package-lock.json').packages)
-    .filter(([name, info]) => name && !info.dev && !name.includes('@napi-rs/')).map(([name]) => join(root, name))
+    .filter(([name, info]) => name && !info.dev && !name.includes('@napi-rs/') && name !== 'node_modules/@rhwp/core')
+    .map(([name]) => join(root, name))
   packages.push(join(here, 'node_modules/@noble/hashes'), join(here, 'node_modules/canvaskit-wasm'))
   for (const dir of packages.filter(existsSync)) {
     const name = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name
@@ -194,6 +197,7 @@ async function windowsPackage() {
   console.log('Windows x64', target)
 }
 
+await prepareEngine()
 prepare()
 if (mode !== 'setup') await bundle()
 if (mode === 'win32') await windowsPackage()

@@ -6,6 +6,7 @@ import { _electron } from 'playwright-core'
 import { HwpDocument } from '@rhwp/core'
 import { initRhwp } from '../src/node.ts'
 import { compileHwp, readBody } from '../src/hwp.ts'
+import { testLayout } from './test-layout.mjs'
 
 const examples = join(import.meta.dirname, '../examples')
 function body(path) {
@@ -138,8 +139,9 @@ export async function testApp(executablePath, directory) {
     const [lines] = body(join(root, '새 원고.hwp'))
     assert.equal(lines[0], '새 원고 \\cite{lee2025}')
     assert.equal(lines.at(-1), '\\references{paper.bib}')
-    assert.deepEqual(logs, [])
     console.log('OK 새 문서, 서지 선택, 표지 추가, 키보드로 기존 키 완성')
+    await testLayout({ page, directory, dir, select, click, ready, save, add })
+    assert.deepEqual(logs, [])
   } finally {
     if (app) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {})

@@ -1,0 +1,451 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 0bdad221..ddb0597e 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4316,6 +4316,7 @@ mod note_separator;
+ pub(crate) mod numbering_flow;
+ mod paragraph_border;
+ mod paragraph_layout;
++pub(crate) use paragraph_layout::{column_picture_band, column_picture_for_wrap};
+ mod picture_border;
+ mod picture_footnote;
+ mod shape_layout;
+@@ -8622,7 +8623,16 @@ impl LayoutEngine {
+             &layout.body_area,
+         );
+         // body_area 전체에 걸치는 개체의 예약 높이 병합 (현재 단에도 반영)
++        let flow_picture = |pi: usize| {
++            zone_layout.column_areas.len() > 1
++                && paragraphs.get(pi).is_some_and(|para| {
++                    column_picture_band(para, &layout.body_area, styles, self.dpi).is_some()
++                })
++        };
+         for &(pi, bottom_y) in body_wide_reserved {
++            if flow_picture(pi) {
++                continue;
++            }
+             if let Some(existing) = shape_reserved.iter_mut().find(|(p, _)| *p == pi) {
+                 if bottom_y > existing.1 {
+                     existing.1 = bottom_y;
+@@ -8667,7 +8677,14 @@ impl LayoutEngine {
+         // (구역끝 미주)는 이미 new_y 이상이라 max 로 불변.
+         let mut endnote_sep_body_floor: Option<f64> = None;
+         // body_area 전체에 걸치는 개체: 단 시작 y_offset을 개체 하단 아래로 초기화
+-        for &(_, bottom_y) in body_wide_reserved {
++        for &(pi, bottom_y) in body_wide_reserved {
++            // 문단 기준 전폭 그림은 첫 단에서 원점과 함께 배치했다.
++            // 뒤 단의 실제 예약 높이는 조판이 계산한 start_height에 있다.
++            let bottom_y = if flow_picture(pi) {
++                col_area.y + col_content.start_height
++            } else {
++                bottom_y
++            };
+             if bottom_y > y_offset {
+                 y_offset = bottom_y;
+             }
+@@ -11589,6 +11606,12 @@ impl LayoutEngine {
+                 } = item
+                 {
+                     let displaced = paragraphs.get(*para_index).is_some_and(|para| {
++                        // 다단에서 문단과 함께 예약한 그림의 하단까지 전진한 흐름은 유지한다.
++                        if zone_column_count > 1
++                            && column_picture_band(para, col_area, styles, self.dpi).is_some()
++                        {
++                            return false;
++                        }
+                         para.controls
+                             .get(*control_index)
+                             .and_then(|control| match control {
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index e9fe8cd0..495c5d83 100755
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -1177,6 +1177,57 @@ fn para_float_horz_intersects_column(
+     right > col_area.x + 0.5 && left < col_area.x + col_area.width - 0.5
+ }
+
++/// 다단 본문의 한 문단에 붙은 자리차지 그림. 세로 쪽 기준 그림, 다른 단에
++/// 놓인 그림, 표 및 여러 개체를 함께 이동하는 문단은 기존 조판에 맡긴다.
++pub(crate) fn column_picture_band(
++    para: &Paragraph,
++    column: &LayoutRect,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Option<(usize, std::ops::Range<f64>)> {
++    column_picture_for_wrap(para, column, styles, TextWrap::TopAndBottom, dpi)
++}
++
++pub(crate) fn column_picture_for_wrap(
++    para: &Paragraph,
++    column: &LayoutRect,
++    styles: &ResolvedStyleSet,
++    wrap: TextWrap,
++    dpi: f64,
++) -> Option<(usize, std::ops::Range<f64>)> {
++    use crate::renderer::float_placement::{
++        body_para_topbottom_vertical_offset_hu, picture_outer_box,
++    };
++    let mut controls = para
++        .controls
++        .iter()
++        .enumerate()
++        .filter(|(_, ctrl)| !matches!(ctrl, Control::SectionDef(_) | Control::ColumnDef(_)));
++    let (index, Control::Picture(pic)) = controls.next()? else {
++        return None;
++    };
++    let c = &pic.common;
++    let (width, height) = super::picture_flow_frame_size_hu(pic);
++    if controls.next().is_some()
++        || c.treat_as_char
++        || c.text_wrap != wrap
++        || c.vert_rel_to != VertRelTo::Para
++        || c.vert_align != crate::model::shape::VertAlign::Top
++        || !para_float_horz_intersects_column(c, width, column, dpi)
++    {
++        return None;
++    }
++    let top = hwpunit_to_px(body_para_topbottom_vertical_offset_hu(c), dpi);
++    let bounds = picture_outer_box(
++        pic,
++        hwpunit_to_px(width, dpi),
++        hwpunit_to_px(height, dpi),
++        crate::renderer::composer::caption_height_px_in_context(&pic.caption, Some(styles), dpi),
++        dpi,
++    );
++    (top >= 0.0 && bounds.height > 0.0).then_some((index, top..top + bounds.height))
++}
++
+ fn has_para_topbottom_float_affecting_column(
+     para: Option<&Paragraph>,
+     col_area: &LayoutRect,
+@@ -7155,8 +7206,19 @@ impl LayoutEngine {
+                         })
+                     })
+             });
++        // 단이 바뀌어도 저장 vpos에는 앞 단의 누적 높이가 남을 수 있다.
++        // 이 그림의 줄은 조판에서 예약한 현재 문단 원점과 그림 범위를 따른다.
++        let column_picture = if cell_ctx.is_none()
++            && has_para_topbottom_float
++            && col_area.width + 0.5 < self.current_body_area.get().2
++        {
++            para.and_then(|p| column_picture_band(p, col_area, styles, self.dpi))
++        } else {
++            None
++        };
+         let para_topbottom_line_vpos_base: Option<(i32, f64)> = {
+             if cell_ctx.is_none()
++                && column_picture.is_none()
+                 && (has_para_topbottom_float
+                     || has_spanning_float_frame_jump
+                     || has_own_table_band_jump)
+@@ -7282,6 +7344,14 @@ impl LayoutEngine {
+                 &tac_offsets_px
+             };
+             let comp_line = &composed.lines[line_idx];
++            if let Some((_, band)) = &column_picture {
++                if start_line == 0
++                    && y < y_start + band.end
++                    && y + hwpunit_to_px(comp_line.line_height, self.dpi) > y_start + band.start
++                {
++                    y = y_start + band.end;
++                }
++            }
+             let mut current_line_reserved_tac_picture_height: Option<f64> = None;
+             let mut endnote_used_auto_wrap_y = false;
+             // [#6545] 감긴 첫 걸음을 지난 지점에서 기준을 늦게 잡는다 — 이 줄의 흐름 y 가
+@@ -10215,6 +10285,11 @@ impl LayoutEngine {
+         } else {
+             0.0
+         };
++        if let Some((_, band)) = column_picture {
++            if start_line == 0 {
++                y = y.max(y_start + band.end);
++            }
++        }
+         let paragraph_flow_bottom = y + applied_spacing_after;
+         if para_border_fill_id > 0 && (cell_ctx.is_none() || self.collect_cell_para_borders.get()) {
+             let border_box = super::paragraph_border::paragraph_border_box(
+diff --git a/src/renderer/layout/shape_item.inc.rs b/src/renderer/layout/shape_item.inc.rs
+index 32350d4b..360f9e2b 100644
+--- a/src/renderer/layout/shape_item.inc.rs
++++ b/src/renderer/layout/shape_item.inc.rs
+@@ -265,7 +265,11 @@ impl LayoutEngine {
+                                         PageItem::PartialParagraph { para_index: q, start_line, .. }
+                                             if *q == para_index && *start_line > 0)
+                                 });
+-                            let para_base_y = if anchor_starts_on_earlier_page {
++                            let column_picture = ctx.zone_column_count > 1
++                                && column_picture_band(para, col_area, styles, self.dpi).is_some();
++                            let para_base_y = if column_picture {
++                                y_offset
++                            } else if anchor_starts_on_earlier_page {
+                                 ctx.col_area.y
+                             } else {
+                                 para_start_y.get(&para_index).copied().unwrap_or(y_offset)
+@@ -352,7 +356,8 @@ impl LayoutEngine {
+                             // gap 은 이미 소비된 공간이라, 그림을 gap 안(base 위)으로
+                             // 올리면 커진 표 하단에 겹친다(셀 Enter 재현: 그림이
+                             // 표 하단 위에 그려짐).
+-                            let vpos_accounts_for_height = !self.profile.get().session_edited()
++                            let vpos_accounts_for_height = !column_picture
++                                && !self.profile.get().session_edited()
+                                 && crate::renderer::stored_gap_holds_own_topbottom_object(
+                                     paragraphs,
+                                     para_index,
+@@ -528,6 +533,14 @@ impl LayoutEngine {
+                                 control_index,
+                                 stored_gap_line_y.filter(|_| vpos_accounts_for_height),
+                             );
++                            // 첫 줄을 그릴 때 위쪽 글줄과 그림 아래쪽 글줄로 나눈다.
++                            if column_picture {
++                                return if para.text.trim().is_empty() {
++                                    picture_placement.flow_end
++                                } else {
++                                    y_offset
++                                };
++                            }
+                             result_y = picture_placement.flow_end;
+                             // 표 뒤 그림 띠는 host 저장 줄 윗변에서 끝난다. 뒤 흐름은 그 줄부터다.
+                             if let Some(line_y) =
+diff --git a/src/renderer/typeset/paragraph.rs b/src/renderer/typeset/paragraph.rs
+index 40744e72..565d1b39 100644
+--- a/src/renderer/typeset/paragraph.rs
++++ b/src/renderer/typeset/paragraph.rs
+@@ -66,9 +66,9 @@ fn record_note_body_rows<S: crate::storage::Storage>(
+     Ok(())
+ }
+
+-/// 다단 fit은 단별 저장 줄 축에서 후행 간격을 별도로 계상한다.
+-/// 전역 본문 축이 없다는 이유만으로 그 간격을 다시 더하면 단이 조기에 닫힌다.
+-/// 실제 dirty 사다리·빈 float lane·후속 스냅 철회는 여전히 복원 불가로 소비한다.
++/// 마지막 줄의 수용 여부와 다음 문단까지의 전진은 별개다. 다단에서는
++/// vpos_snap_current_height_with_storage가 저장 좌표로 간격을 복원하지 않는다.
++/// #6970의 합성 줄과 마찬가지로 저장 줄도 실제 전진에서 뒤 간격을 보존한다.
+ fn spacing_restoration_unavailable(
+     st: &TypesetState,
+     paragraphs: &[Paragraph],
+@@ -76,8 +76,9 @@ fn spacing_restoration_unavailable(
+     para_idx: usize,
+     dpi: f64,
+ ) -> bool {
+-    st.vpos_ladder_dirty
+-        || (st.col_count == 1 && st.vpos_page_base.or(st.vpos_lazy_base).is_none())
++    st.col_count != 1
++        || st.vpos_ladder_dirty
++        || st.vpos_page_base.or(st.vpos_lazy_base).is_none()
+         || !spacing_trim_restorable(paragraphs, para_idx)
+         || next_boundary_reverts_spacing_trim(
+             st.profile.hwpx_stored_layout() && !st.profile.hwp3_layout(),
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+index 680e7e0a..f0f8f3e5 100644
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -856,7 +856,7 @@ impl TypesetEngine {
+                 *self.table_call.borrow_mut() =
+                     Some(table_slice::TableCall::Capture(para_idx, *control));
+             }
+-            let native_hwp5_footnote_break = self.place_paragraph_flow_with_storage(
++            let (footnote_break, placed_picture) = self.place_paragraph_flow_with_storage(
+                 st,
+                 para_idx,
+                 para,
+@@ -909,7 +909,8 @@ impl TypesetEngine {
+                 section_index,
+                 has_table,
+                 picture_host_origin,
+-                native_hwp5_footnote_break,
++                placed_picture,
++                footnote_break,
+                 storage,
+             )?;
+
+diff --git a/src/renderer/typeset/section/controls.rs b/src/renderer/typeset/section/controls.rs
+index 0aeac9c3..f49b2061 100644
+--- a/src/renderer/typeset/section/controls.rs
++++ b/src/renderer/typeset/section/controls.rs
+@@ -32,6 +32,7 @@ impl TypesetEngine {
+             section_index,
+             has_table,
+             picture_host_origin,
++            None,
+             native_hwp5_footnote_break,
+             &crate::storage::Unbounded,
+         ) {
+@@ -52,6 +53,7 @@ impl TypesetEngine {
+         section_index: usize,
+         has_table: bool,
+         picture_host_origin: (usize, u16, f64, bool),
++        placed_picture: Option<usize>,
+         native_hwp5_footnote_break: Option<notes::footnotes::boundary::NativeHwp5FootnoteBreak>,
+         storage: &S,
+     ) -> Result<(), S::Error> {
+@@ -155,6 +157,9 @@ impl TypesetEngine {
+             storage,
+         )?;
+         for (ctrl_idx, ctrl) in para.controls.iter().enumerate() {
++            if placed_picture == Some(ctrl_idx) {
++                continue;
++            }
+             // 확정 inline plan이 이미 등록한 도형은 같은 개체/흐름을
+             // 기존 control 경로에서 다시 등록하지 않는다.
+             if st.inline_flow_plans.get(&para_idx).is_some_and(|plan| {
+diff --git a/src/renderer/typeset/section/flow.rs b/src/renderer/typeset/section/flow.rs
+index f3509954..484ffc32 100644
+--- a/src/renderer/typeset/section/flow.rs
++++ b/src/renderer/typeset/section/flow.rs
+@@ -6,6 +6,33 @@ use crate::renderer::typeset::{
+     Control, Issue2424TypesetProfile, MeasuredTable, PageDef, PageItem, Paragraph,
+     ResolvedStyleSet, TypesetEngine, TypesetState,
+ };
++
++/// 쪽/종이 기준 그림이 한 단에만 걸치면 그 단에서만 문단에 붙일 수 있다.
++fn fixed_picture_column(st: &TypesetState, control: &Control, dpi: f64) -> Option<usize> {
++    use crate::model::shape::HorzRelTo;
++    use crate::renderer::float_placement::{horizontal_range, FloatPlacementContext};
++    let Control::Picture(pic) = control else {
++        return None;
++    };
++    if !matches!(pic.common.horz_rel_to, HorzRelTo::Page | HorzRelTo::Paper) {
++        return None;
++    }
++    let body = st.layout.body_area;
++    let context = FloatPlacementContext::new(body)
++        .with_body_area(body)
++        .with_paper_width(st.layout.page_width);
++    let (width, _) = crate::renderer::layout::picture_flow_frame_size_hu(pic);
++    let (left, right) = horizontal_range(&pic.common, hwpunit_to_px(width, dpi), context, dpi);
++    let mut columns = st
++        .layout
++        .column_areas
++        .iter()
++        .enumerate()
++        .filter(|(_, col)| left < col.x + col.width - 0.5 && right > col.x + 0.5);
++    let target = columns.next()?.0;
++    (target < usize::from(st.col_count) && columns.next().is_none()).then_some(target)
++}
++
+ impl TypesetEngine {
+     #[allow(clippy::too_many_arguments)]
+     pub(super) fn place_paragraph_flow_with_storage<S: crate::storage::Storage>(
+@@ -22,10 +49,40 @@ impl TypesetEngine {
+         issue2424_ts_enabled: bool,
+         issue2424_prof: &mut Issue2424TypesetProfile,
+         storage: &S,
+-    ) -> Result<Option<notes::footnotes::boundary::NativeHwp5FootnoteBreak>, S::Error> {
++    ) -> Result<
++        (
++            Option<notes::footnotes::boundary::NativeHwp5FootnoteBreak>,
++            Option<usize>,
++        ),
++        S::Error,
++    > {
++        let mut placed_picture = None;
+         let issue2424_branch_started = issue2424_ts_enabled.then(std::time::Instant::now);
+         let mut native_hwp5_footnote_break = None;
+         if !has_table {
++            // 어울림 그림은 본문과 나란히 흐른다. 그림이 단에 들어가는지 먼저
++            // 판정해야 기존 어울림 조판도 새 단의 너비와 원점에서 시작한다.
++            if st.col_count > 1 && !st.current_items.is_empty() {
++                let square = st
++                    .layout
++                    .column_areas
++                    .get(st.current_column as usize)
++                    .and_then(|col| {
++                        crate::renderer::layout::column_picture_for_wrap(
++                            para,
++                            col,
++                            styles,
++                            crate::model::shape::TextWrap::Square,
++                            self.dpi,
++                        )
++                    });
++                if square.is_some_and(|(_, band)| {
++                    st.current_height + band.end > st.available_height() + 0.5
++                        && band.end <= st.base_available_height() + 0.5
++                }) {
++                    st.advance_column_or_new_page_with_storage(storage)?;
++                }
++            }
+             // --- 핵심: format → fits → place/split ---
+             let col_w = st
+                 .layout
+@@ -292,6 +349,62 @@ impl TypesetEngine {
+                     st.advance_column_or_new_page_with_storage(storage)?;
+                 }
+             }
++            // 먼저 글을 분할하면 그림은 마지막 조각으로 따라가고, 첫 단은 그림
++            // 높이만큼 넘친다. 그림이 실제로 가리는 부분만 첫 조각 전에 예약한다.
++            let picture = st
++                .layout
++                .column_areas
++                .get(st.current_column as usize)
++                .filter(|_| st.col_count > 1)
++                .and_then(|col| {
++                    crate::renderer::layout::column_picture_band(para, col, styles, self.dpi)
++                });
++            if let Some((index, band)) = picture {
++                let blank = para.text.trim().is_empty();
++                let mut above = if blank { 0.0 } else { formatted.spacing_before };
++                let mut first_height = 0.0;
++                for i in 0..formatted.line_count() {
++                    if blank || above + formatted.line_heights[i] > band.start {
++                        first_height = formatted.line_heights[i];
++                        break;
++                    }
++                    above += formatted.line_advance(i);
++                }
++                let required = band.end + first_height;
++                if !st.current_items.is_empty()
++                    && st.current_height + required > st.available_height() + 0.5
++                {
++                    st.advance_column_or_new_page_with_storage(storage)?;
++                }
++                // 본문 폭을 가로지르는 자리차지 그림은 앞 단의 본문을 덮지 않도록
++                // 첫 단에 놓고, 뒤 단에는 실제 그림 아래끝까지 한 번만 예약한다 (#321).
++                let full_width = matches!(&para.controls[index], Control::Picture(pic)
++                    if hwpunit_to_px(pic.common.width as i32, self.dpi) >= st.layout.body_area.width * 0.8);
++                if full_width {
++                    if st.current_column > 0 {
++                        st.force_new_page_with_storage(storage)?;
++                    }
++                    st.reserve_body_wide_top(st.current_height + band.end);
++                } else if let Some(target) =
++                    fixed_picture_column(st, &para.controls[index], self.dpi)
++                {
++                    if target < st.current_column as usize {
++                        st.force_new_page_with_storage(storage)?;
++                    }
++                    for _ in st.current_column as usize..target {
++                        st.advance_column_or_new_page_with_storage(storage)?;
++                    }
++                }
++                st.append_item_with_storage(
++                    PageItem::Shape {
++                        para_index: para_idx,
++                        control_index: index,
++                    },
++                    storage,
++                )?;
++                st.advance_flow_by((band.end - above).max(0.0));
++                placed_picture = Some(index);
++            }
+             let body_row_after_square = wrap_flow::empty_body_row_after_square(
+                 st,
+                 para_idx,
+@@ -485,7 +598,7 @@ impl TypesetEngine {
+                 storage,
+             )?;
+             if self.table_call_suspended() {
+-                return Ok(None);
++                return Ok((None, None));
+             }
+             // 그 쪽 제목 표 host 의 저장 줄(제목 표 앵커만 든 줄 포함)도 흐름을 차지한다. 그리는
+             // 쪽은 이 줄을 그린 뒤 다음 문단을 잇는다.
+@@ -522,6 +635,6 @@ impl TypesetEngine {
+             issue2424_branch_started,
+         );
+
+-        Ok(native_hwp5_footnote_break)
++        Ok((native_hwp5_footnote_break, placed_picture))
+     }
+ }
