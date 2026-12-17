@@ -254,9 +254,21 @@ npm run test:latex -- --bib .tmp/references.bib --out .tmp/latex-audit
 
 ### Windows 도우미 빌드
 
-`npm ci` 후 `npm run desktop:build`를 실행합니다. Node.js, `tar`와 64비트 MinGW-w64의 `gcc`, `g++`, `windres`가 필요합니다. Linux에서는 기본적으로 `x86_64-w64-mingw32-` 접두사를 사용합니다. 다른 구성은 `MINGW_PREFIX`로 지정할 수 있습니다.
+[Node.js](https://nodejs.org/) 22.18 이상과 npm이 있으면 프로젝트 루트에서 한 명령으로 Windows x64 배포본을 만들 수 있습니다.
 
-[빌드 스크립트](desktop/build.mjs)가 첫 빌드에 [QuickJS](https://bellard.org/quickjs/) 소스를 다운로드하고 SHA-256을 확인합니다. CLI와 같은 BibTeX 파서 및 명령 생성 코드가 실행 파일에 들어갑니다. 배포본은 `desktop/out/rhwp-cite-win64.zip`이며, 실행 파일, 사용 설명서, 라이선스와 예제 서지를 포함합니다. 실행 시 인터넷과 별도 런타임이 필요 없습니다.
+~~~sh
+npm run desktop:build
+~~~
+
+**도구만 미리 받으려면** `npm run desktop:setup`을 실행하세요. `desktop:build`도 같은 [준비 절차](desktop/setup.ts)를 자동으로 실행합니다. 첫 실행에는 인터넷이 필요합니다.
+
+1. 누락된 npm 패키지를 설치합니다. 처음 받은 프로젝트에서는 `npm ci`를 실행합니다.
+2. Windows x64용 `gcc`, `g++`, `windres`를 찾습니다. 세 도구가 준비돼 있지 않으면 [xPack MinGW-w64 GCC 15.2.0-2](https://github.com/xpack-dev-tools/mingw-w64-gcc-xpack/releases/tag/v15.2.0-2)를 받습니다. Windows x64에서는 약 364 MiB를 다운로드하므로 압축 해제까지 약 2 GiB의 여유 공간을 권장합니다.
+3. [QuickJS](https://bellard.org/quickjs/) 소스를 준비합니다. MinGW-w64와 QuickJS는 SHA-256 검증 후 `desktop/build/`에 풀고 재사용합니다. 별도 압축 프로그램, 관리자 권한, 시스템 PATH 변경이 필요 없습니다.
+
+자동 다운로드는 Windows x64, Linux와 macOS의 x64·ARM64에서 지원합니다. 기존 도구를 직접 선택하려면 `MINGW_PREFIX`에 `x86_64-w64-mingw32-` 같은 실행 파일 접두사를 지정하세요. 경로도 포함할 수 있습니다. 직접 지정한 도구가 동작하지 않으면 설정을 확인할 수 있도록 빌드를 중단합니다.
+
+[빌드 결과](desktop/build.mjs)는 `desktop/out/rhwp-cite-win64.zip`입니다. CLI와 같은 BibTeX 파서와 명령 생성 코드를 포함한 실행 파일, 사용 설명서, 라이선스, 예제 서지가 들어 있습니다. 도우미를 실행할 때는 인터넷이나 별도 런타임이 필요 없습니다.
 
 ### 코드 구성
 

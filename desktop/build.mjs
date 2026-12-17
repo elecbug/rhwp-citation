@@ -1,37 +1,33 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { zipSync } from 'fflate'
-import { build } from 'vite'
+import { prepareDesktop, quickjsVersion as version } from './setup.ts'
 
+const { prefix, env } = await prepareDesktop()
+const { zipSync } = await import('fflate')
+const { build } = await import('vite')
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '..')
 const work = resolve(here, 'build')
 const out = resolve(here, 'out')
-for (const dir of [work, out]) mkdirSync(dir, { recursive: true })
+mkdirSync(out, { recursive: true })
 
-const version = '2026-06-04'
-const hash = 'b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a'
 const source = `quickjs-${version}`
-const archive = resolve(work, source + '.tar.xz')
-const prefix = process.env.MINGW_PREFIX ?? (process.platform === 'win32' ? '' : 'x86_64-w64-mingw32-')
-function run(program, args) {
-  execFileSync(program, args, { cwd: work, stdio: 'inherit' })
+function run(tool, args) {
+  // MinGW's linker and windres can lose non-ASCII characters in absolute
+  // paths. Keep the bundled toolchain relative to the build directory.
+  const local = process.platform === 'win32' && prefix.startsWith(work + sep)
+  const program = local ? relative(work, prefix + tool) : prefix + tool
+  if (local && tool !== 'windres') {
+    args.unshift('-no-canonical-prefixes')
+    // A Windows account name can also make the default temp path non-ASCII.
+    if (/[^\x00-\x7f]/.test(env.TMPDIR || env.TMP || env.TEMP || '')) args.unshift('-save-temps=cwd')
+  }
+  execFileSync(program, args, { cwd: work, env, stdio: 'inherit' })
 }
 
-if (!existsSync(archive)) {
-  const response = await fetch(`https://bellard.org/quickjs/${source}.tar.xz`)
-  if (!response.ok) throw new Error(`QuickJS download failed (${response.status})`)
-  const data = Buffer.from(await response.arrayBuffer())
-  if (createHash('sha256').update(data).digest('hex') !== hash) throw new Error('QuickJS checksum mismatch')
-  writeFileSync(archive, data)
-}
-if (createHash('sha256').update(readFileSync(archive)).digest('hex') !== hash) {
-  throw new Error('QuickJS archive checksum mismatch')
-}
-run('tar', ['-xf', source + '.tar.xz'])
 const [lib] = await build({
   configFile: false, root, publicDir: false,
   resolve: { alias: { 'sync-fetch-undici': resolve(here, 'offline.ts') } },
@@ -47,11 +43,14 @@ writeFileSync(resolve(work, 'picker.js'),
   'const console = Object.freeze({log(){}, debug(){}, info(){}, warn(){}, error(){}});\n' + code.code)
 
 // Only the ECMAScript engine is linked. No QuickJS std/os modules or JS file APIs.
+// Keep objects from different MinGW installations and compiler versions separate.
+const compiler = createHash('sha256').update(prefix)
+  .update(execFileSync(prefix + 'gcc', ['--version'], { env })).digest('hex').slice(0, 12)
 const objects = []
 for (const module of ['quickjs', 'libregexp', 'libunicode', 'cutils', 'dtoa']) {
-  const obj = `${source}-${module}.o`
+  const obj = `${source}-${compiler}-${module}.o`
   if (!existsSync(resolve(work, obj))) {
-    run(prefix + 'gcc', ['-Os', '-fwrapv', '-D_GNU_SOURCE', '-D__USE_MINGW_ANSI_STDIO=1',
+    run('gcc', ['-Os', '-fwrapv', '-D_GNU_SOURCE', '-D__USE_MINGW_ANSI_STDIO=1',
       `-DCONFIG_VERSION="${version}"`, '-c', `${source}/${module}.c`, '-o', obj])
   }
   objects.push(obj)
@@ -111,14 +110,14 @@ for (const name of packages) {
 }
 const licenses = Buffer.from(notices.join('\n\n').replace(/\r?\n/g, '\r\n'))
 writeFileSync(resolve(work, 'licenses.txt'), licenses)
-run(prefix + 'windres', ['-I.', '-i', '../app.rc', '-O', 'coff', '-o', 'app.res'])
+run('windres', ['-I.', '-i', '../app.rc', '-O', 'coff', '-o', 'app.res'])
 const exe = 'rhwp-cite.exe'
-run(prefix + 'g++', ['-std=c++17', '-finput-charset=UTF-8', '-Os', '-s', '-static',
+run('g++', ['-std=c++17', '-finput-charset=UTF-8', '-Os', '-s', '-static',
   '-Wall', '-Wextra', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN',
   '-D_WIN32_WINNT=0x0A00', '-isystem', source, '-municode', '-mwindows',
   '-Wl,--stack,8388608', '../app.cpp', '../engine.cpp', '../windows.cpp', 'app.res',
   ...objects, '-lcomctl32', '-lshell32', '-lole32', '-lcomdlg32', '-lgdi32', '-luser32',
-  '-limm32', '-o', resolve(out, exe)])
+  '-limm32', '-o', `../out/${exe}`])
 const binary = readFileSync(resolve(out, exe))
 const bundle = zipSync({
   [exe]: binary, 'LICENSES.txt': licenses,
@@ -126,4 +125,4 @@ const bundle = zipSync({
   'paper.bib': readFileSync(resolve(root, 'examples/refs/paper.bib')),
 })
 writeFileSync(resolve(out, 'rhwp-cite-win64.zip'), bundle)
-console.log(`${out}/${exe} (${binary.length} bytes)\nSHA256 ${createHash('sha256').update(binary).digest('hex')}`)
+console.log(`${resolve(out, exe)} (${binary.length} bytes)\nSHA256 ${createHash('sha256').update(binary).digest('hex')}`)
