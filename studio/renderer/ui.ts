@@ -2,6 +2,9 @@ import layout from './layout.html?raw'
 import './style.css'
 import { styleNames, styles, parseStyle } from '../../src/styles.ts'
 
+declare const __APP_VERSION__: string
+declare const __ENGINE_ID__: string
+
 const icons = {
   folder: 'M2 18V5h7l2 3h11v11H2zM2 11h20',
   page: 'M5 3h10l4 4v14H5zM9 12h6m-6 4h6M14 3v5h5',
@@ -23,6 +26,8 @@ export const button = (id: string) => get(id) as HTMLButtonElement
 export const input = (id: string) => get(id) as HTMLInputElement
 const select = (id: string) => get(id) as HTMLSelectElement
 export const editorRoot = document.getElementById('studio-root')!
+get('engine').textContent = 'rhwp ' + __ENGINE_ID__
+get('engine').title = 'rhwp ' + __APP_VERSION__
 get('stage').prepend(editorRoot)
 for (const style of styleNames) {
   const { label, example } = styles[style]

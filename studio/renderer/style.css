@@ -24,6 +24,7 @@ body:has(#cit-stage) {
 #cit-top, #cit-tools { display: flex; align-items: center; gap: 6px; padding: 0 19px; }
 #cit-top { height: 60px; background: #172f3b; color: #f9fbfc; }
 #cit-top .brand { display: flex; align-items: center; gap: 11px; margin-right: 17px; font: 650 17px 'Segoe UI', sans-serif; letter-spacing: -.03em; }
+#cit-engine { display: block; margin-top: 2px; color: #b3d6d6; font: 11px/1.2 Consolas, monospace; letter-spacing: .02em; }
 #cit-top .brand-mark {
   display: grid; place-items: center; color: #0f3d3a; background: #82e1ce; width: 32px;
   height: 32px; border-radius: 8px; font: bold 18px/1 Georgia, serif; letter-spacing: -1px;

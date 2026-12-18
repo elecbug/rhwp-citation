@@ -90,6 +90,59 @@ async function checkCroppedPlot({ page, dir, select, click, ready }, format) {
   assert.ok(red < blue * 0.01, `${format}에서 잘라낸 그래프 윗부분이 보임`)
 }
 
+// Hancom can store a table and a picture on separate lines of one empty
+// paragraph. The right column starts at the picture, with no table offset.
+function checkTableAndPicture(engine) {
+  const doc = HwpDocument.createEmpty()
+  let hwpx
+  try {
+    doc.createBlankDocument()
+    doc.setColumnDef(0, 2, 0, 1, 1500)
+    doc.insertText(0, 0, 0, 'Title')
+    doc.insertParagraph(0, 1)
+    const def = JSON.parse(doc.getPageDef(0))
+    const width = (def.width - def.marginLeft - def.marginRight - 1500) / 2
+    const height = def.height - def.marginTop - def.marginBottom - def.marginHeader - def.marginFooter
+    const table = JSON.parse(doc.createTable(0, 1, 0, 1, 1)).controlIdx
+    const inline = JSON.stringify({ treatAsChar: true })
+    doc.setTableProperties(0, 1, table, inline)
+    const cell = JSON.parse(doc.getCellProperties(0, 1, table, 0))
+    doc.resizeTableCells(0, 1, table, JSON.stringify([{ cellIdx: 0, widthDelta: width - 1000 - cell.width }]))
+    const png = createCanvas(8, 8).toBuffer('image/png')
+    const pic = JSON.parse(doc.insertPicture(0, 1, 0, '', png, width - 900, height - 3200, 8, 8, 'png', '그림'))
+    doc.setPictureProperties(0, 1, pic.controlIdx, inline)
+    doc.insertText(0, 2, 0, 'Tail')
+    const zip = unzipSync(doc.exportHwpx())
+    const key = 'Contents/section0.xml'
+    const row = (pos, y, h) => `<hp:lineseg textpos="${pos}" vertpos="${y}" vertsize="${h}" textheight="${h}"` +
+      ` baseline="${Math.round(h * 0.85)}" spacing="600" horzpos="0" horzsize="${width}" flags="393216"/>`
+    // Each inline object occupies 8 text positions. Include the default
+    // cell padding (141) and table margins (283) above and below the line.
+    const rows = row(0, 1600, 1000 + 2 * (141 + 283)) + row(8, 0, height - 3200)
+    zip[key] = strToU8(strFromU8(zip[key]).replace('</hp:pic></hp:run>', `$&<hp:linesegarray>${rows}</hp:linesegarray>`))
+    hwpx = zipSync(zip)
+  } finally {
+    doc.free()
+  }
+  const producer = new HwpDocument(hwpx)
+  const hwp = producer.exportHwp()
+  producer.free()
+  for (const bytes of [hwpx, hwp]) {
+    const paper = new engine.HwpDocument(bytes)
+    try {
+      assert.equal(paper.pageCount(), 1)
+      const body = JSON.parse(paper.getPageRenderTree(0)).children.find(n => n.type === 'Body')
+      const columns = body.children.filter(n => n.type === 'Column')
+      assert.deepEqual(columns.map(c => c.children.map(n => n.type)), [['TextLine', 'Table'], ['Image', 'TextLine']])
+      const [picture, tail] = columns[1].children.map(n => n.bbox)
+      assert.ok(Math.abs(picture.y - body.bbox.y) < 0.5, '왼쪽 단 표가 오른쪽 단 그림을 밀어냄')
+      assert.ok(tail.y >= picture.y + picture.h && tail.y + tail.h <= body.bbox.y + body.bbox.h + 0.5)
+    } finally {
+      paper.free()
+    }
+  }
+}
+
 // A stored paragraph continues in column 2 above a picture spanning both
 // columns. The released producer writes uninterrupted y positions, so encode
 // the same line reset that Hancom stores at a column break.
@@ -329,6 +382,7 @@ export async function testLayout({ page, directory, dir, select, click, ready, s
   const engine = await import(pathToFileURL(join(core, 'rhwp.js')).href)
   engine.initSync({ module })
   checkSavedColumns(engine)
+  checkTableAndPicture(engine)
 
   // Observe what Chromium actually draws, including private-use characters.
   await page.evaluate(() => {

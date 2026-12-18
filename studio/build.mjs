@@ -1,13 +1,14 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
 import { build, normalizePath } from 'vite'
-import { unzipSync, zipSync } from 'fflate'
+import { unzipSync } from 'fflate'
 import { createCanvas } from '@napi-rs/canvas'
 
-import { core, prepareEngine, upstream, version } from './engine.mjs'
+import { core, engineId, prepareEngine, upstream, version } from './engine.mjs'
+import { downloadElectron, runTool, writeZip } from './build-tools.ts'
 
 const here = import.meta.dirname
 const root = resolve(here, '..')
@@ -21,12 +22,13 @@ const pkg = require('./package.json')
 const mode = process.argv[2]
 const options = { cwd: here, stdio: 'inherit' }
 
-function prepare() {
+async function prepare() {
   const lock = createHash('sha256').update(readFileSync(join(here, 'package-lock.json'))).digest('hex')
   const marker = join(here, 'node_modules/.studio-lock')
   if (!existsSync(marker) || readFileSync(marker, 'utf8') !== lock ||
       !existsSync(join(here, 'node_modules/electron/index.js'))) {
-    execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], options)
+    await runTool('Studio 패키지 설치', process.execPath,
+      [process.env.npm_execpath, 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], options)
     writeFileSync(marker, lock)
   }
 }
@@ -77,7 +79,8 @@ function windowIcon() {
 }
 
 async function bundle() {
-  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', here], options)
+  await runTool('TypeScript 검사', process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', here], options)
+  console.log('[Studio] 편집기와 미리보기 번들 생성')
   await build({
     configFile: false, root: here, publicDir: false,
     build: {
@@ -110,7 +113,8 @@ async function bundle() {
       } },
     }] } },
     define: {
-      __APP_VERSION__: JSON.stringify(version), __RHWP_DISABLE_EXTERNAL_WEBFONTS__: true,
+      __APP_VERSION__: JSON.stringify(version), __ENGINE_ID__: JSON.stringify(engineId),
+      __RHWP_DISABLE_EXTERNAL_WEBFONTS__: true,
       __RHWP_HWPCTRL__: false, __RHWP_AI__: false,
     },
     resolve: { alias: {
@@ -178,9 +182,13 @@ async function windowsPackage() {
   const version = pkg.devDependencies.electron
   const checksums = require('electron/checksums.json')
   const filename = `electron-v${version}-win32-x64.zip`
-  const archive = await downloadArtifact({ version, artifactName: 'electron', platform: 'win32', arch: 'x64', checksums })
+  console.log('[Studio] Windows용 Electron 확인 · ' + filename)
+  const archive = await downloadElectron(downloadOptions => downloadArtifact({
+    version, artifactName: 'electron', platform: 'win32', arch: 'x64', checksums, downloadOptions,
+  }))
   const data = readFileSync(archive)
   if (createHash('sha256').update(data).digest('hex') !== checksums[filename]) throw new Error('Electron 체크섬 불일치')
+  console.log('[Studio] Electron 체크섬 확인 완료 · 압축 해제 중')
   const files = unzipSync(data)
   files['rhwp-citation-studio.exe'] = files['electron.exe']
   delete files['electron.exe']
@@ -192,22 +200,26 @@ async function windowsPackage() {
   files['README.md'] = readFileSync(join(here, 'README.md'))
   const out = join(here, 'out')
   mkdirSync(out, { recursive: true })
-  const target = join(out, 'rhwp-citation-studio-win64.zip')
-  writeFileSync(target, zipSync(files, { level: 5 }))
-  console.log('Windows x64', target)
+  const name = join(out, 'rhwp-citation-studio-win64')
+  const target = name + '-' + engineId + '.zip'
+  writeZip(target, files, name + '.zip')
+  console.log('[Studio] Windows x64 ZIP 생성 완료 · ' + target)
 }
 
+const started = performance.now()
 await prepareEngine()
-prepare()
+await prepare()
 if (mode !== 'setup') await bundle()
 if (mode === 'win32') await windowsPackage()
+console.log(`[Studio] ${mode === 'setup' ? '준비' : '빌드'} 완료 · 총 ${Math.round((performance.now() - started) / 1000)}초`)
 if (mode === 'start' || mode === 'test') {
-  execFileSync(process.execPath, [require.resolve('electron/install.js')], options)
+  await runTool('로컬 Electron 준비', process.execPath, [require.resolve('electron/install.js')], options)
   const electron = require('electron')
   if (mode === 'test') {
     const { testApp } = await import('./test.mjs')
     await testApp(electron, app)
   } else {
+    console.log('[Studio] 편집기를 실행합니다. 창을 닫으면 이 명령이 종료됩니다.')
     const child = spawn(electron, [app], options)
     child.on('exit', code => { process.exitCode = code ?? 1 })
   }

@@ -4,7 +4,7 @@
 
 ## 열고 편집하기
 
-1. ZIP 전체를 폴더에 푼 뒤 **rhwp-citation-studio.exe**를 실행합니다. 실행 파일 옆의 `resources`와 `locales` 폴더가 필요합니다.
+1. ZIP 전체를 **새 폴더**에 푼 뒤 그 안의 **rhwp-citation-studio.exe**를 실행합니다. 실행 파일 옆의 `resources`와 `locales` 폴더가 필요합니다. 왼쪽 위 Citation Studio 아래의 `rhwp` 뒤 여덟 자리가 ZIP 파일명 끝의 엔진 번호와 같은지 확인하세요. 예전에 풀어 둔 앱은 자동으로 업데이트되지 않습니다.
 2. 처음에는 가상 문헌으로 만든 `paper.hwp`가 열립니다. **미리보기**에서 첫 `[1]`을 누르면 **나란히** 화면이 열리고 원본의 `\cite{김2024}`가 선택됩니다. 오른쪽에서 다른 문헌의 **＋ 인용**을 누르면 키가 바뀝니다. Ctrl+Z로 되돌릴 수 있습니다.
 3. **원고 열기**(Ctrl+O)로 암호 없는 HWP 5 또는 HWPX 초고를 엽니다. 원고와 같은 폴더 또는 그 하위 폴더의 UTF-8 서지를 자동으로 읽습니다. 예를 들어 `논문.hwp`에 다음과 같이 썼다면 `논문.hwp` 옆의 `refs` 폴더에 `paper.bib`을 둡니다.
 
@@ -45,19 +45,26 @@
 
 ## 소스에서 빌드하기
 
-Node.js 22.18 이상과 Git을 준비한 뒤 프로젝트 루트에서 실행합니다.
+Windows x64 배포본을 만들려면 Node.js 22.18 이상과 Git을 준비한 뒤 프로젝트 루트에서 실행합니다.
 
 ~~~sh
 npm ci
-npm run studio:setup
-npm run studio
 npm run studio:build
-npm run studio:test
 ~~~
+
+마지막에 **Windows x64 ZIP 생성 완료**와 함께 `studio/out/rhwp-citation-studio-win64-<엔진 번호>.zip` 경로가 나옵니다. 이전부터 사용하던 `studio/out/rhwp-citation-studio-win64.zip`도 같은 내용으로 갱신합니다.
+
+### 진행 상황 확인
+
+- 첫 빌드에서 Cargo의 마지막 `rhwp` 한 건은 수 분이 걸릴 수 있습니다. 컴파일과 WebAssembly 변환 중에는 15초마다 단계, 경과 시간과 프로세스 번호가 나옵니다. Windows 작업 관리자에서 `rustc.exe`의 CPU와 메모리 사용량을 확인할 수 있습니다.
+- Studio는 전체 링크 시간 최적화(LTO)를 끄고 메모리와 CPU 수에 따라 기본 병렬 작업 수를 1~4개로 제한합니다. 메모리가 부족하면 PowerShell에서 `$env:CARGO_BUILD_JOBS = "1"`을 설정한 뒤 같은 명령을 다시 실행하세요. 설정은 현재 터미널에 적용됩니다.
+- Windows ZIP용 Electron 다운로드에는 받은 용량이 표시됩니다. 120초 동안 전송이 없으면 오류를 알립니다. ZIP 압축 중에는 처리한 데이터의 비율이 나옵니다. 중단 후 `npm run studio:build`를 다시 실행하면 완료된 엔진을 재사용합니다.
+
+### 개발 및 검사
 
 - `studio:setup`은 [rhwp의 고정 커밋 f585f7f4](https://github.com/edwardkim/rhwp/tree/f585f7f4fae0d212b25858671fc8475d0bb698b9)에서 Studio와 문서 엔진 소스, 글꼴을 받습니다. [로컬 패치](patches)를 적용한 뒤 Rust 1.93.1과 wasm-bindgen 0.2.127로 WebAssembly를 빌드합니다. 편집기, 미리보기, 인용 조판 작업이 이 엔진을 함께 사용합니다.
 - 처음에는 인터넷 연결과 몇 GB의 디스크 공간이 필요합니다. `studio:setup`을 생략해도 실행 및 빌드 명령이 자동으로 준비합니다. 도구와 빌드 결과는 `studio/build/`에 두며 전역 Rust 설정과 PATH를 바꾸지 않습니다. 소스나 패치 버전이 바뀌면 새로 빌드합니다. 배포 ZIP을 실행할 때는 이 과정이 필요 없습니다.
 - Windows x64는 GNU용 Rust를 자동으로 받습니다. Linux에서는 C 링커가 필요합니다. Ubuntu라면 `build-essential`을 설치하세요. macOS에서는 Xcode 명령줄 도구를 준비하세요.
-- `studio`는 개발 시스템에서 앱을 엽니다. `studio:build`는 Windows x64용 `studio/out/rhwp-citation-studio-win64.zip`을 만듭니다. Windows용 Electron의 체크섬을 검사하고 동일한 앱과 로컬 자산을 묶습니다.
-- `studio:test`는 GUI가 있는 환경에서 실행합니다. Linux 가상 화면에서는 `xvfb-run -a npm run studio:test`를 사용할 수 있습니다. 임시 HWP·HWPX 원고로 수식 표시와 저장, 다단의 본문 경계와 누락, 양단 그림 위의 줄 나눔, SVG 그래프 자르기, 인용 편집과 저장을 검사합니다.
+- `npm run studio`는 개발 시스템에서 앱을 엽니다. 편집기 창을 닫으면 명령이 종료됩니다.
+- `npm run studio:test`는 GUI가 있는 환경에서 실행합니다. Linux 가상 화면에서는 `xvfb-run -a npm run studio:test`를 사용할 수 있습니다. 임시 HWP·HWPX 원고로 수식 표시와 저장, 다단의 본문 경계와 누락, 한 문단 안의 표와 그림이 서로 다른 단에 배치되는 경우, 양단 그림 위의 줄 나눔, SVG 그래프 자르기, 인용 편집과 저장을 검사합니다.
 - [Studio 데스크톱 호스트](https://github.com/edwardkim/rhwp/blob/f585f7f4fae0d212b25858671fc8475d0bb698b9/rhwp-studio/DESKTOP_HOST.md)와 내장 플러그인 API를 사용합니다. 앱과 제3자 고지는 배포본의 `resources/app/licenses`, `resources/app/ui/fonts/licenses` 및 ZIP 최상위 Electron 라이선스 파일에 있습니다.

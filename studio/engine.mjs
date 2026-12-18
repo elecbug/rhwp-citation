@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { download, unpack } from '../desktop/archives.ts'
+import { engineJobs, engineProfile, runTool } from './build-tools.ts'
 
 // The released npm core has no Canvas2D fallback for Hancom equation glyphs.
 // Pin Studio and its WASM together. Keep the changes to upstream reviewable.
@@ -16,10 +17,11 @@ const patch = ['equations', 'columns', 'editing', 'images', 'footers', 'print', 
 ).join('')
 const revision = createHash('sha256').update([commit, rust, bindgen, buildLabel, patch].join('\n')).digest('hex').slice(0, 12)
 export const version = '0.9.2+' + commit.slice(0, 8) + '.' + revision
+export const engineId = revision.slice(0, 8)
 export const upstream = join(work, 'rhwp-' + revision)
 export const core = join(upstream, 'pkg')
 
-function source() {
+async function source() {
   mkdirSync(upstream, { recursive: true })
   const git = (...args) => execFileSync('git', args, { cwd: upstream, encoding: 'utf8' }).trim()
   if (!existsSync(join(upstream, '.git'))) {
@@ -32,13 +34,13 @@ function source() {
   }
   if (!existsSync(join(upstream, 'rust-toolchain.toml'))) {
     console.log('rhwp 소스를 받는 중  ' + commit)
-    git('fetch', '--depth=1', '--no-tags', '--filter=blob:none', 'origin', commit)
+    await runTool('rhwp 커밋 받기', 'git', ['fetch', '--depth=1', '--no-tags', '--filter=blob:none', 'origin', commit], { cwd: upstream })
     // Cargo reads the manifests of all workspace members, even for --lib.
     git('sparse-checkout', 'set', 'src', 'crates', 'vendor', 'data/font-metrics', 'saved', 'licenses',
       'tools/rhwp-subsecond', 'bindings/Native', 'tools/batch-convert', 'tools/llm_verifier/verdict_protocol',
       'tools/llm_verifier/claim_bind', 'tools/llm_verifier/criteria_decomp',
       'rhwp-studio/src', 'rhwp-studio/public', 'rhwp-shared', 'npm/editor', 'assets/fonts', 'assets/font-rules', 'assets/licenses')
-    git('checkout', '--detach', commit)
+    await runTool('rhwp 소스 받기', 'git', ['checkout', '--detach', commit], { cwd: upstream })
   }
   if (git('rev-parse', 'HEAD') !== commit) throw new Error('rhwp Studio의 고정 커밋을 확인하세요.')
   // A build interrupted after the patch was applied can resume without a reset.
@@ -62,7 +64,7 @@ const hosts = {
     'aarch64-apple-darwin', 'cd93e691eb5953ace5d8ffce52a20b024077a3dac3e2215b8224136b0efb7585'],
 }
 
-async function tools() {
+async function tools(profile) {
   const platform = process.platform + '-' + process.arch
   if (!hosts[platform]) throw new Error('지원하지 않는 Studio 빌드 환경  ' + platform)
   const [host, rustupHash, cliHost, cliHash] = hosts[platform]
@@ -70,7 +72,8 @@ async function tools() {
   const exe = process.platform === 'win32' ? '.exe' : ''
   const cargoHome = join(dir, 'cargo')
   const env = {
-    ...process.env, CARGO_HOME: cargoHome, RUSTUP_HOME: join(dir, 'rustup'), RUSTUP_TOOLCHAIN: rust,
+    ...process.env, ...profile, ...engineJobs(process.env),
+    CARGO_HOME: cargoHome, RUSTUP_HOME: join(dir, 'rustup'), RUSTUP_TOOLCHAIN: rust,
     CARGO_TARGET_DIR: join(upstream, 'target'), RUSTUP_INIT_SKIP_PATH_CHECK: 'yes',
   }
   // Keep the build user's absolute home directory out of WASM panic messages.
@@ -79,7 +82,7 @@ async function tools() {
     env.CARGO_ENCODED_RUSTFLAGS = `--remap-path-prefix=${work}=${buildLabel}`
   const pathKey = Object.keys(env).find(name => name.toUpperCase() === 'PATH') ?? 'PATH'
   env[pathKey] = join(cargoHome, 'bin') + delimiter + (env[pathKey] ?? '')
-  const opts = { cwd: upstream, env, stdio: 'inherit' }
+  const opts = { cwd: upstream, env }
   const cargo = join(cargoHome, 'bin', 'cargo' + exe)
   const toolchain = join(env.RUSTUP_HOME, 'toolchains', rust + '-' + host)
   if (!existsSync(cargo) || !existsSync(join(toolchain, 'lib/rustlib/wasm32-unknown-unknown/lib'))) {
@@ -88,7 +91,7 @@ async function tools() {
     const path = join(dir, init)
     await download(`https://static.rust-lang.org/rustup/archive/1.29.3/${host}/${init}`, rustupHash, path)
     chmodSync(path, 0o755)
-    execFileSync(path, ['-y', '--no-modify-path', '--default-host', host, '--default-toolchain', rust,
+    await runTool('Rust 빌드 도구 설치', path, ['-y', '--no-modify-path', '--default-host', host, '--default-toolchain', rust,
       '--profile', 'minimal', '--target', 'wasm32-unknown-unknown'], opts)
   }
   const name = `wasm-bindgen-${bindgen}-${cliHost}`
@@ -102,17 +105,26 @@ async function tools() {
 }
 
 export async function prepareEngine() {
-  source()
+  console.log('[Studio] rhwp 엔진 확인 · ' + version)
+  await source()
+  const profile = engineProfile(process.env)
+  const key = JSON.stringify({ revision, profile })
   const wasm = join(upstream, 'target/wasm32-unknown-unknown/release/rhwp.wasm')
   const ready = join(core, '.ready')
-  if (existsSync(ready) && readFileSync(ready, 'utf8') === revision &&
-      ['rhwp.js', 'rhwp_bg.wasm', 'rhwp.d.ts'].every(file => existsSync(join(core, file)))) return
+  if (existsSync(ready) && readFileSync(ready, 'utf8') === key &&
+      ['rhwp.js', 'rhwp_bg.wasm', 'rhwp.d.ts'].every(file => existsSync(join(core, file)))) {
+    console.log('[Studio] 빌드된 rhwp 엔진 재사용')
+    return
+  }
   if (!readFileSync(join(upstream, 'Cargo.lock'), 'utf8').includes(`name = "wasm-bindgen"\nversion = "${bindgen}"`)) {
     throw new Error('rhwp와 wasm-bindgen 버전이 다릅니다.')
   }
-  const { cargo, cli, opts } = await tools()
-  console.log('Studio용 rhwp 엔진을 빌드하는 중  ' + version)
-  execFileSync(cargo, ['build', '--locked', '--lib', '--package', 'rhwp', '--target', 'wasm32-unknown-unknown', '--release'], opts)
-  execFileSync(cli, ['--target', 'web', '--out-dir', core, wasm], opts)
-  writeFileSync(ready, revision)
+  const { cargo, cli, opts } = await tools(profile)
+  console.log(`[Studio] Cargo 병렬 작업 수 ${opts.env.CARGO_BUILD_JOBS} · 마지막 rhwp 컴파일은 수 분이 걸릴 수 있습니다.`)
+  // Only the cdylib goes to wasm-bindgen. Skip the extra Rust library archive.
+  await runTool('rhwp 컴파일', cargo, ['rustc', '--locked', '--lib', '--package', 'rhwp',
+    '--crate-type=cdylib', '--target', 'wasm32-unknown-unknown', '--release'], opts)
+  rmSync(ready, { force: true })
+  await runTool('WebAssembly 변환', cli, ['--target', 'web', '--out-dir', core, wasm], opts)
+  writeFileSync(ready, key)
 }

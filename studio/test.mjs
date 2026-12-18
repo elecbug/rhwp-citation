@@ -7,6 +7,7 @@ import { HwpDocument } from '@rhwp/core'
 import { initRhwp } from '../src/node.ts'
 import { compileHwp, readBody } from '../src/hwp.ts'
 import { testLayout } from './test-layout.mjs'
+import { engineId, version } from './engine.mjs'
 
 const examples = join(import.meta.dirname, '../examples')
 function body(path) {
@@ -59,6 +60,8 @@ export async function testApp(executablePath, directory) {
     const add = key => page.locator('.cit-book').filter({ hasText: key }).first().getByRole('button').click()
 
     await ready('인용 5곳')
+    assert.equal(await page.locator('#cit-engine').innerText(), 'rhwp ' + engineId)
+    assert.equal(await page.locator('#cit-engine').getAttribute('title'), 'rhwp ' + version)
     assert.equal(await page.locator('#cit-pages button').count(), 5)
     assert.match(await page.locator('#cit-pages button').first().getAttribute('aria-label'), /^\[1\]/)
     await save('save', source)

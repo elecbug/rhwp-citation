@@ -52,12 +52,12 @@
 
 ## rhwp Citation Studio에서 바로 보기
 
-[Windows용 Citation Studio](studio/README.md)는 rhwp Studio가 포함된 독립 편집기입니다. `rhwp-citation-studio-win64.zip` 전체를 풀고 `rhwp-citation-studio.exe`를 실행하세요. **원고 열기**로 HWP·HWPX를 열면 `\references{refs/paper.bib}`에 적힌 상대 경로의 서지를 읽어 `\cite{김2024}`를 `[1]`로 보여줍니다.
+[Windows용 Citation Studio](studio/README.md)는 rhwp Studio가 포함된 독립 편집기입니다. `rhwp-citation-studio-win64-<엔진 번호>.zip` 전체를 새 폴더에 풀고 그 안의 `rhwp-citation-studio.exe`를 실행하세요. 왼쪽 위에 같은 엔진 번호가 표시됩니다. **원고 열기**로 HWP·HWPX를 열면 `\references{refs/paper.bib}`에 적힌 상대 경로의 서지를 읽어 `\cite{김2024}`를 `[1]`로 보여줍니다.
 
 - **미리보기**에서 인용 번호를 누르면 **나란히** 화면에서 원본의 해당 키가 선택됩니다. 원고를 편집하거나 서지 파일과 양식을 바꾸면 미리보기가 갱신됩니다.
 - **원본 저장**(Ctrl+S)은 편집한 원고에 인용 키를 남깁니다. **조판본 저장**(Ctrl+Shift+S)은 화면과 같은 인용과 참고문헌을 일반 글자로 넣은 `.compiled.hwp` 또는 `.compiled.hwpx`를 저장합니다.
 - 원래 한글 수식 글꼴이 없으면 동봉된 Latin Modern Math로 지원하는 기호를 표시합니다. 원본 편집과 미리보기는 그림을 포함한 다단 본문을 같은 엔진으로 조판합니다.
-- 소스에서 개발하려면 Node.js 22.18 이상과 Git을 준비하고 `npm ci` 후 `npm run studio`를 실행하세요. 처음에는 [Studio 전용 엔진을 빌드](studio/README.md#소스에서-빌드하기)하므로 수 분이 걸립니다. `npm run studio:build`는 `studio/out/`에 Windows x64 ZIP을 만듭니다.
+- 소스에서 [Windows ZIP을 만들려면](studio/README.md#소스에서-빌드하기) Node.js 22.18 이상과 Git을 준비하고 `npm ci` 후 `npm run studio:build`를 실행하세요. 처음에는 엔진 컴파일에 수 분이 걸립니다. 완성된 ZIP은 `studio/out/`에 있습니다. `npm run studio`는 편집기를 실행하고 창을 닫을 때까지 기다립니다.
 
 ## Windows에서 인용 키 바로 넣기
 
