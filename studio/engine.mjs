@@ -12,7 +12,7 @@ const rust = '1.93.1'
 const bindgen = '0.2.127'
 const work = join(import.meta.dirname, 'build')
 const buildLabel = 'studio/build'
-const patch = ['equations', 'columns', 'editing', 'images', 'footers', 'print', 'typography'].map(name =>
+const patch = ['equations', 'columns', 'editing', 'images', 'footers', 'print', 'typography', 'citation-view'].map(name =>
   readFileSync(join(import.meta.dirname, 'patches', name + '.patch'), 'utf8').replaceAll('\r\n', '\n')
 ).join('')
 const revision = createHash('sha256').update([commit, rust, bindgen, buildLabel, patch].join('\n')).digest('hex').slice(0, 12)

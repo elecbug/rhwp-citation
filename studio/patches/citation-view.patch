@@ -1,0 +1,577 @@
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index c1e86c6c..c600cb94 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -705,7 +705,12 @@ export class InputHandler {
+
+     eventBus.on('document-view-changed', () => {
+       if (!this.active) return;
+-      requestAnimationFrame(() => this.updateCaret(true));
++      requestAnimationFrame(() => {
++        // A view-only citation reflow changes the caret's line, even if
++        // the editor's model position did not change.
++        this.cursor.updateRect();
++        this.updateCaret(true);
++      });
+     });
+
+     // mutation 직후에는 VirtualScroll이 이전 쪽 배치일 수 있다. 완료 시점의 현재 선택을
+@@ -5221,6 +5226,16 @@ export class InputHandler {
+   /** 선택 영역이 있는가? */
+   hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
+
++  // A folded command is a single visual selection unit even when the
++  // selection starts in another paragraph or runs from right to left.
++  selectBodyRange(anchor: DocumentPosition, focus: DocumentPosition): boolean {
++    if (!this.canEditHyperlink() || !this.cursor.selectRange(anchor, focus)) return false;
++    this.cursor.resetPreferredX();
++    this.updateCaret();
++    this.focusTextarea();
++    return true;
++  }
++
+   /** 모양 복사 상태가 있는가? */
+   hasCopiedFormat(): boolean { return this.formatCopyState !== null; }
+
+diff --git a/rhwp-studio/src/plugin/host.ts b/rhwp-studio/src/plugin/host.ts
+index 07a99843..cd0976f2 100644
+--- a/rhwp-studio/src/plugin/host.ts
++++ b/rhwp-studio/src/plugin/host.ts
+@@ -186,6 +186,33 @@ class PluginHostFacade implements PluginHost {
+     return caret;
+   }
+
++  // This changes only render normalization, like paragraph marks. Do not
++  // create a document transaction or move the user's caret.
++  setCitationLabels(labels: string): void {
++    if (this.requireDocument().setCitationLabels(labels)) {
++      this.deps.eventBus.emit('document-view-changed');
++    }
++  }
++
++  // Unlike readSelectionText this also works across section boundaries
++  // and does not copy an entire selection during pointer navigation.
++  getSelectionBounds(): { start: PluginCaret; end: PluginCaret } | null {
++    const range = this.deps.getInputHandler()?.getSelection();
++    if (!range) return null;
++    const start = this.toPluginCaret(range.start);
++    const end = this.toPluginCaret(range.end);
++    return start && end ? { start, end } : null;
++  }
++
++  selectBodyRange(anchor: PluginCaret, focus: PluginCaret): boolean {
++    const ih = this.deps.getInputHandler();
++    if (!ih || anchor.cellPath.length || focus.cellPath.length) return false;
++    const position = (c: PluginCaret): DocumentPosition => ({
++      sectionIndex: c.sectionIndex, paragraphIndex: c.parentParaIndex, charOffset: c.charOffset,
++    });
++    return ih.selectBodyRange(position(anchor), position(focus));
++  }
++
+   getSelectionText(): PluginSelectionText | null {
+     const ih = this.deps.getInputHandler();
+     if (!ih || !this.deps.wasm.borrowDocumentHandle() || ih.isInSeparateCaretSpace()) return null;
+diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
+index 65287aa9..7325cece 100644
+--- a/rhwp-studio/src/view/canvas-view.ts
++++ b/rhwp-studio/src/view/canvas-view.ts
+@@ -2038,7 +2038,10 @@ export class CanvasView {
+         nextViewport,
+       );
+       this.viewportManager.setScrollLeft(this.clampScrollLeft(nextScroll.scrollLeft));
+-      this.viewportManager.setScrollTop(nextScroll.scrollTop);
++      // Keep the first page visible when a Studio pane is resized at the top.
++      this.viewportManager.setScrollTop(
++        scrollTop === 0 && this.viewportManager.getZoomFitMode() === 'fitWidth' ? 0 : nextScroll.scrollTop,
++      );
+     } else {
+       this.viewportManager.setScrollLeft(
+         this.virtualScroll.getCenteredScrollLeft(nextViewport.width),
+@@ -2111,7 +2114,9 @@ export class CanvasView {
+       anchor,
+     );
+     this.viewportManager.setScrollLeft(this.clampScrollLeft(nextScroll.scrollLeft));
+-    this.viewportManager.setScrollTop(nextScroll.scrollTop);
++    this.viewportManager.setScrollTop(
++      scrollTop === 0 && this.viewportManager.getZoomFitMode() === 'fitWidth' ? 0 : nextScroll.scrollTop,
++    );
+
+     this.eventBus.emit('zoom-level-display', zoom);
+
+diff --git a/src/document_core/citation_view.rs b/src/document_core/citation_view.rs
+new file mode 100644
+index 00000000..98aa1fe3
+--- /dev/null
++++ b/src/document_core/citation_view.rs
+@@ -0,0 +1,227 @@
++//! Studio-only display labels for citations. Both the document and edit
++//! history keep the exact source. Only the normalized render copy is reflowed.
++use super::DocumentCore;
++use crate::model::paragraph::Paragraph;
++use crate::renderer::composer::{
++    compose_paragraph_with_horizontal_shaping, reflow_line_segs, ComposedParagraph, ComposedTextRun,
++};
++use std::collections::HashMap;
++
++struct Span<'a> {
++    start: usize,
++    end: usize,
++    source: &'a str,
++    label: &'a str,
++}
++
++fn spans<'a>(text: &'a str, labels: &'a HashMap<String, String>) -> Vec<Span<'a>> {
++    let mut spans = Vec::new();
++    let (mut byte, mut pos) = (0, 0);
++    for (at, slash) in text.match_indices(['\\', '₩', '￦']) {
++        if at < byte || text[..at].ends_with(['\\', '₩', '￦']) {
++            continue;
++        }
++        let tail = &text[at + slash.len()..];
++        if !tail.starts_with("cite") {
++            continue;
++        }
++        let Some(end) = tail.find('}') else { continue };
++        let source = &text[at..at + slash.len() + end + 1];
++        let Some(label) = labels.get(source) else {
++            continue;
++        };
++        let start = pos + text[byte..at].chars().count();
++        pos = start + source.chars().count();
++        byte = at + source.len();
++        spans.push(Span {
++            start,
++            end: pos,
++            source,
++            label,
++        });
++    }
++    spans
++}
++
++impl DocumentCore {
++    pub(crate) fn set_citation_labels(&mut self, labels: HashMap<String, String>) -> bool {
++        if self.render_normalization.citation_labels == labels {
++            return false;
++        }
++        self.render_normalization.citation_labels = labels;
++        self.mark_all_sections_dirty();
++        self.measured_sections.clear();
++        self.dirty_paragraphs.clear();
++        self.invalidate_page_tree_cache();
++        self.paginate();
++        true
++    }
++
++    // Transfer only the change in line height to subsequent stored rows.
++    // Retain manual paragraph gaps and stop at a stored page/column reset.
++    pub(crate) fn project_citation_section(
++        &self,
++        section: usize,
++        paragraphs: &mut [Paragraph],
++        composed: &mut [ComposedParagraph],
++    ) {
++        use crate::model::paragraph::ColumnBreakType;
++        use crate::renderer::composer::paragraph_flow_end;
++        let continuous = Self::continuous_body_rows(paragraphs);
++        let mut previous = None;
++        let mut shift: i32 = 0;
++        for (index, (p, c)) in paragraphs.iter_mut().zip(composed).enumerate() {
++            let first = p.line_segs.first().map(|l| l.vertical_pos);
++            let last = p.line_segs.last().map(|l| l.vertical_pos);
++            if !matches!(p.column_type, ColumnBreakType::None)
++                || first.zip(previous).is_some_and(|(y, prev)| y < prev)
++            {
++                shift = 0;
++            }
++            let old_end = paragraph_flow_end(p);
++            let anchored = self.project_citations(section, index, p, c);
++            let delta = paragraph_flow_end(p)
++                .zip(old_end)
++                .map_or(0, |(new, old)| new.saturating_sub(old));
++            if shift != 0 {
++                let mut prior = None;
++                for row in &mut p.line_segs {
++                    if prior.is_some_and(|y| row.vertical_pos < y) {
++                        shift = 0;
++                        break;
++                    }
++                    prior = Some(row.vertical_pos);
++                    row.vertical_pos = row.vertical_pos.saturating_add(shift).max(0);
++                }
++                p.source_line_seg_vertical_pos = None;
++            }
++            if continuous || !anchored {
++                shift = shift.saturating_add(delta);
++            }
++            previous = last.or(previous);
++        }
++    }
++
++    fn project_citations(
++        &self,
++        section: usize,
++        index: usize,
++        paragraph: &mut Paragraph,
++        composed: &mut ComposedParagraph,
++    ) -> bool {
++        let labels = &self.render_normalization.citation_labels;
++        if labels.is_empty() || !paragraph.text.contains("cite") {
++            return false;
++        }
++        let matches = spans(&paragraph.text, labels);
++        if matches.is_empty() {
++            return false;
++        }
++        let mut short = paragraph.clone();
++        for span in matches.iter().rev() {
++            short.replace_text_inheriting_char_shapes(span.start, span.end - span.start, span.label);
++        }
++        let (frame, _) = self.body_reflow_frame(section, index);
++        reflow_line_segs(&mut short, frame, &self.styles, self.dpi);
++
++        // HWP stores UTF-16 positions (including control slots), whereas
++        // the editor uses Unicode scalars. Map the breaks back, never the
++        // text. Reject a projection that would split a label between lines.
++        let starts = Self::build_line_char_starts(&short);
++        let mut removed = 0;
++        let mut next = matches.iter().peekable();
++        for (row, start) in short.line_segs.iter_mut().zip(starts) {
++            while let Some(span) = next.peek() {
++                if start + removed <= span.start {
++                    break;
++                }
++                let count = span.label.chars().count();
++                if start + removed < span.start + count {
++                    return false;
++                }
++                removed += span.end - span.start - count;
++                next.next();
++            }
++            if removed > 0 {
++                let Some(&offset) = paragraph.char_offsets.get(start + removed) else {
++                    return false;
++                };
++                row.text_start = offset;
++            }
++        }
++        let mut projected = paragraph.clone();
++        projected.replace_line_segs(short.line_segs);
++        let anchored = self.restore_citation_columns(section, index, &mut projected);
++        let mut layout = compose_paragraph_with_horizontal_shaping(&projected, &self.styles);
++        if !project_runs(&mut layout, &matches) {
++            return false;
++        }
++        layout.numbering_text = composed.numbering_text.clone();
++        *paragraph = projected;
++        *composed = layout;
++        anchored
++    }
++}
++
++// A single key can span language runs and character styles. Retain the
++// model text as one selectable range and use its first style for the label.
++fn project_runs(layout: &mut ComposedParagraph, spans: &[Span<'_>]) -> bool {
++    let mut next = 0;
++    let mut matched = 0;
++    for line in &mut layout.lines {
++        let mut pos = line.char_start;
++        let mut runs = Vec::new();
++        for run in std::mem::take(&mut line.runs) {
++            let end = pos + run.source_scalar_count();
++            if pos == end || next == spans.len() || end <= spans[next].start {
++                runs.push(run);
++                pos = end;
++                continue;
++            }
++            let mut start = pos;
++            while let Some(span) = spans.get(next) {
++                if end <= span.start {
++                    break;
++                }
++                // Controls can insert additional display runs. Never hide
++                // neighboring text on a mismatch between run and model offsets.
++                let from = start.max(span.start);
++                let to = end.min(span.end);
++                if from >= to || from != span.start + matched {
++                    return false;
++                }
++                let actual = run.text.chars().skip(from - pos).take(to - from);
++                if !actual.eq(span.source.chars().skip(matched).take(to - from)) {
++                    return false;
++                }
++                if start <= span.start {
++                    push_slice(&mut runs, &run, start - pos, span.start - pos);
++                    let mut label = run.clone();
++                    label.text = span.source.to_owned();
++                    label.display_text = Some(span.label.to_owned());
++                    runs.push(label);
++                }
++                start = to;
++                if end < span.end {
++                    matched += to - from;
++                    break;
++                }
++                matched = 0;
++                next += 1;
++            }
++            push_slice(&mut runs, &run, start - pos, end - pos);
++            pos = end;
++        }
++        line.runs = runs;
++    }
++    next == spans.len()
++}
++
++fn push_slice(out: &mut Vec<ComposedTextRun>, run: &ComposedTextRun, start: usize, end: usize) {
++    if start < end {
++        let mut piece = run.clone();
++        piece.text = run.text.chars().skip(start).take(end - start).collect();
++        piece.display_text = run.display_for_model_range(start, end);
++        out.push(piece);
++    }
++}
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index c8df1cf6..f783213b 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1645,7 +1645,8 @@ impl DocumentCore {
+             .section_def
+             .cell_grid()
+             .is_some();
+-        let flow_changed = flow_before != flow_after || cell_grid_section;
++        let flow_changed = flow_before != flow_after || cell_grid_section
++            || !self.render_normalization.citation_labels.is_empty();
+         let affected_page_index = local_page
+             .filter(|_| !flow_changed)
+             .and_then(|before| before.unchanged_page(self, section_idx, para_idx));
+@@ -1746,7 +1747,10 @@ impl DocumentCore {
+         let para = &section.paragraphs[para_idx];
+         let rendered_paragraphs = self.section_render_paragraphs(section_idx);
+         let rendered = rendered_paragraphs.get(para_idx)?;
++        // A source edit can change the folded height even when its original
++        // line count is unchanged. Repaginate the normalized section.
+         if self.batch_mode
++            || !self.render_normalization.citation_labels.is_empty()
+             || self.dirty_sections.iter().any(|&dirty| dirty)
+             || self.pending_pagination_job.is_some()
+             || self.deferred_pagination_descriptor.is_some()
+@@ -2218,6 +2222,39 @@ impl DocumentCore {
+         (def.column_count > 1 && def.same_width).then(|| p.line_segs.clone())
+     }
+
++    // Some producers store one continuous sequence of y positions, including
++    // across columns. Shrinking the text must also move the following rows.
++    // Treating each paragraph as independently anchored leaves phantom gaps.
++    pub(crate) fn continuous_body_rows(paragraphs: &[Paragraph]) -> bool {
++        paragraphs
++            .iter()
++            .flat_map(|p| p.line_segs.iter().map(|line| line.vertical_pos))
++            .is_sorted()
++    }
++
++    // Match a normal body edit when a compact citation crosses a column
++    // boundary. Following paragraphs keep their independent stored origins.
++    pub(crate) fn restore_citation_columns(
++        &self,
++        section: usize,
++        index: usize,
++        paragraph: &mut Paragraph,
++    ) -> bool {
++        let Some(rows) = self.stored_column_rows(section, index) else {
++            return false;
++        };
++        if self.terminal_float_edit_origin(section, index).is_some() {
++            return false;
++        }
++        let Some(positions) = stored_vertical_frame::edited_column_positions(&rows, paragraph) else {
++            return false;
++        };
++        for (line, y) in paragraph.line_segs.iter_mut().zip(positions) {
++            line.vertical_pos = y;
++        }
++        true
++    }
++
+     fn reflow_body_edit_vpos(
+         &mut self,
+         section_idx: usize,
+@@ -2265,7 +2302,9 @@ impl DocumentCore {
+         apply: &dyn Fn(&mut Paragraph),
+     ) -> Result<Option<u32>, HwpError> {
+         let retained_origin = self.terminal_float_edit_origin(section_idx, para_idx);
+-        let column_rows = self.stored_column_rows(section_idx, para_idx);
++        let column_rows = self.stored_column_rows(section_idx, para_idx).filter(|_| {
++            !Self::continuous_body_rows(&self.document.sections[section_idx].paragraphs)
++        });
+         // 그림을 피해 원래 다음 단으로 넘어가는 줄을 같은 단의 연속된
+         // 어울림 상자에 다시 넣으면 그림 아래에서 본문 높이를 중복 계산한다.
+         let split_wrap = column_rows.as_ref().is_some_and(|rows| {
+@@ -2368,8 +2407,7 @@ impl DocumentCore {
+         Ok(None)
+     }
+
+-    /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
+-    pub(crate) fn reflow_paragraph(&mut self, section_idx: usize, para_idx: usize) {
++    pub(crate) fn body_reflow_frame(&self, section_idx: usize, para_idx: usize) -> (ParagraphBox, f64) {
+         let section = &self.document.sections[section_idx];
+         let page_def = &section.section_def.page_def;
+         // 해당 문단에 적용되는 ColumnDef를 찾음 (구역 내 다단↔단일단 전환 지원)
+@@ -2419,6 +2457,12 @@ impl DocumentCore {
+                     ParagraphBox::column(first.column_start..first.column_start + first.segment_width);
+             }
+         }
++        (frame, column_width)
++    }
++
++    /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
++    pub(crate) fn reflow_paragraph(&mut self, section_idx: usize, para_idx: usize) {
++        let (frame, column_width) = self.body_reflow_frame(section_idx, para_idx);
+         reflow_line_segs(
+             &mut self.document.sections[section_idx].paragraphs[para_idx],
+             frame,
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index e1ca82df..19f2359a 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -28,6 +28,7 @@ pub use pdf_import_session::PdfImportSession;
+ pub mod builders;
+ mod canvas_metric_requests;
+ mod canvas_metrics;
++mod citation_view;
+ mod page_cache;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub(crate) mod range_history;
+@@ -228,6 +229,7 @@ impl TableTextReflowKey {
+
+ #[derive(Default)]
+ pub(crate) struct RenderNormalizationState {
++    pub(crate) citation_labels: HashMap<String, String>,
+     pub(crate) document_epoch: u64,
+     pub(crate) section_revisions: Vec<u64>,
+     pub(crate) sections: Vec<Option<RenderNormalizedSection>>,
+diff --git a/src/document_core/queries/cursor_nav.rs b/src/document_core/queries/cursor_nav.rs
+index 7761b0f8..2a30b8e6 100644
+--- a/src/document_core/queries/cursor_nav.rs
++++ b/src/document_core/queries/cursor_nav.rs
+@@ -228,6 +228,11 @@ impl DocumentCore {
+         })?;
+
+         if let Some(para) = section.paragraphs.get(para_idx) {
++            if !self.render_normalization.citation_labels.is_empty() && para.text.contains("cite") {
++                if let Some(view) = self.section_render_paragraphs(section_idx).get(para_idx) {
++                    return Ok(view);
++                }
++            }
+             return Ok(para);
+         }
+
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index cb6e7894..5cafc00e 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -7306,7 +7306,9 @@ impl DocumentCore {
+                     )
+                     .is_some()
+                 });
+-            if matches.is_empty()
++            let citations = !self.render_normalization.citation_labels.is_empty()
++                && source_paragraphs.iter().any(|p| p.text.contains("cite"));
++            if !citations && matches.is_empty()
+                 && pushed_square_hosts.is_empty()
+                 && !band_crossing
+                 && !has_cell_stack
+@@ -7468,7 +7470,7 @@ impl DocumentCore {
+             } else {
+                 np.len()
+             };
+-            let nc = storage.try_collect(np.iter().take(count).enumerate().map(|(i, p)| {
++            let mut nc = storage.try_collect(np.iter().take(count).enumerate().map(|(i, p)| {
+                 compose_normalized_line(
+                     p,
+                     base.and_then(|c| c.get(i)),
+@@ -7477,6 +7479,9 @@ impl DocumentCore {
+                     storage,
+                 )
+             }))?;
++            if citations {
++                self.project_citation_section(idx, &mut np, &mut nc);
++            }
+             storage.bytes(
+                 std::mem::size_of::<Vec<Paragraph>>()
+                     + std::mem::size_of::<Vec<ComposedParagraph>>(),
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 107ae396..513c87f3 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -113,6 +113,13 @@ pub struct ComposedTextRun {
+ }
+ crate::storage::clone_fields!(ComposedTextRun, {literal_soft_hyphen, literal_figure_space, text, char_style_id, lang_index, neutral_space_origin, char_overlap, footnote_marker, display_text, supplemental_metrics_blocked, inserted_control_text, space_metric, regenerated_font_metrics});
+
++pub(crate) fn citation_label<'a>(source: &str, display: Option<&'a str>) -> Option<&'a str> {
++    display.filter(|s| {
++        *s != source && source.ends_with('}') && source.strip_prefix(['\\', '₩', '￦'])
++            .is_some_and(|s| s.starts_with("cite"))
++    })
++}
++
+ impl ComposedTextRun {
+     /// Copy owned text through the caller's storage policy; metadata is scalar.
+     fn try_clone<S: crate::storage::Storage>(&self, storage: &S) -> Result<Self, S::Error> {
+@@ -144,6 +151,9 @@ impl ComposedTextRun {
+             self.lang_index,
+             storage,
+         )?;
++        if citation_label(&self.text, self.display_text.as_deref()).is_some() {
++            style.color = 0x636d08; // editor-only teal, COLORREF
++        }
+         if let Some(origin) = self.neutral_space_origin {
+             punctuation_slots::apply_space_origin(&mut style, styles, self.char_style_id, origin);
+         }
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index b318b9c2..bc57b62a 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -1317,6 +1317,19 @@ impl TextRunNode {
+         &'a self,
+         replay_text: &str,
+     ) -> std::borrow::Cow<'a, [f64]> {
++        // The renderer asks for the label's glyph positions. Selection and
++        // hit-testing ask for source offsets within the same physical width.
++        if self.display_text.is_some() && replay_text == self.text {
++            if let Some(label) =
++                super::composer::citation_label(&self.text, self.display_text.as_deref())
++            {
++                let n = self.text.chars().count();
++                let width = *self.replay_positions_for(label).last().unwrap_or(&0.0);
++                return std::borrow::Cow::Owned(
++                    (0..=n).map(|i| width * i as f64 / n as f64).collect(),
++                );
++            }
++        }
+         let metric_text = super::composer::display_projection_metric_text(
+             &self.text,
+             replay_text,
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 3001126d..ca4aabb4 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -1349,6 +1349,18 @@ impl HwpDocument {
+             .map_err(JsValue::from)
+     }
+
++    #[wasm_bindgen(js_name = setCitationLabels)]
++    pub fn set_citation_labels_wasm(&mut self, json: &str) -> Result<bool, JsValue> {
++        let labels: std::collections::HashMap<String, String> = serde_json::from_str(json)
++            .map_err(|_| JsValue::from_str("Invalid citation labels"))?;
++        if labels.iter().any(|(source, label)| {
++            label.is_empty() || label.chars().count() >= source.chars().count()
++        }) {
++            return Err(JsValue::from_str("Invalid citation label length"));
++        }
++        Ok(self.core.set_citation_labels(labels))
++    }
++
+     /// 문단부호(¶) 표시 여부를 설정한다.
+     #[wasm_bindgen(js_name = setShowParagraphMarks)]
+     pub fn set_show_paragraph_marks(&mut self, enabled: bool) {

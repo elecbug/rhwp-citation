@@ -7,6 +7,7 @@ import { HwpDocument } from '@rhwp/core'
 import { initRhwp } from '../src/node.ts'
 import { compileHwp, readBody } from '../src/hwp.ts'
 import { testLayout } from './test-layout.mjs'
+import { checkPanes } from './test-editor.mjs'
 import { engineId, version } from './engine.mjs'
 
 const examples = join(import.meta.dirname, '../examples')
@@ -46,8 +47,8 @@ export async function testApp(executablePath, directory) {
     const click = selector => page.locator(selector).first().click()
     const idle = () => page.waitForFunction(() => !document.querySelector('#cit-save')?.disabled)
     const ready = (text = '') => page.waitForFunction(text =>
-      !document.querySelector('#cit-output')?.disabled && document.getElementById('cit-state').textContent.includes(text) &&
-      document.querySelector('#cit-pages canvas')?.width > 0, text)
+      document.querySelector('#cit-output')?.disabled === false && document.getElementById('cit-state')?.textContent.includes(text) &&
+      (document.getElementById('cit-stage').dataset.view === 'edit' || document.querySelector('#cit-pages canvas')?.width > 0), text)
     const dirty = () => page.locator('#cit-dirty').isVisible()
     const save = async (id, path) => {
       await select('save', path)
@@ -64,6 +65,7 @@ export async function testApp(executablePath, directory) {
     assert.equal(await page.locator('#cit-engine').getAttribute('title'), 'rhwp ' + version)
     assert.equal(await page.locator('#cit-pages button').count(), 5)
     assert.match(await page.locator('#cit-pages button').first().getAttribute('aria-label'), /^\[1\]/)
+    await checkPanes({ page, click, ready, dirty })
     await save('save', source)
     assert.deepEqual(readFileSync(source), readFileSync(join(examples, 'paper.hwp')))
     await ready()
@@ -118,6 +120,8 @@ export async function testApp(executablePath, directory) {
     await page.locator('#cit-note').filter({ hasText: '없는 키' }).waitFor()
     assert.equal(await page.locator('#cit-output').isDisabled(), true)
     assert.equal(await page.locator('#cit-save').isDisabled(), false)
+    assert.equal(await page.locator('#cit-state').innerText(), '원본 표시 중')
+    assert.equal(await page.locator('#cit-books .num').count(), 0)
     assert.equal(await page.locator('#cit-pages button').count(), 0)
     copyFileSync(join(examples, 'refs/academic.bib'), bib)
     await ready('참고문헌 6편')

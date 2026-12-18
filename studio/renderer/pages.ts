@@ -4,10 +4,11 @@ import { charCount } from '../../src/markers.ts'
 import type { Plan } from './composition.ts'
 import { get, button, describe, notice } from './ui.ts'
 
-// The pinned Studio engine reports only images that still need Chromium's decoder.
+// Extensions provided by the pinned Studio engine.
 declare module '@rhwp/core' {
   interface HwpDocument {
     renderPageToCanvasWithImages(page: number, canvas: HTMLCanvasElement, scale: number): HTMLImageElement[]
+    setCitationLabels(labels: string): boolean
   }
 }
 
@@ -81,7 +82,9 @@ function layout() {
   showPage()
 }
 
-export function display(bytes?: Uint8Array, plan?: Plan, select?: (edit: Plan['edits'][number]) => void) {
+type Preview = { plan: Plan, select: (edit: Plan['edits'][number]) => void } | { labels?: Map<string, string> }
+
+export function display(bytes?: Uint8Array, view: Preview = {}) {
   const top = viewport.scrollTop
   visible.disconnect()
   viewport.replaceChildren()
@@ -92,6 +95,12 @@ export function display(bytes?: Uint8Array, plan?: Plan, select?: (edit: Plan['e
   sizes = []
   if (!bytes) return showPage()
   const doc = documentView = withCanvasFontResolution(null, () => new HwpDocument(bytes))
+  // A draft with an incomplete citation has no compiled ranges or output.
+  // Apply only verified labels to the latest source, without old links.
+  if ('labels' in view && view.labels?.size) {
+    const json = JSON.stringify(Object.fromEntries(view.labels))
+    withCanvasFontResolution(null, () => doc.setCitationLabels(json))
+  }
   for (let page = 0; page < doc.pageCount(); page++) {
     sizes.push(JSON.parse(doc.getPageInfo(page)))
     const sheet = document.createElement('figure')
@@ -104,7 +113,8 @@ export function display(bytes?: Uint8Array, plan?: Plan, select?: (edit: Plan['e
     viewport.append(sheet)
     visible.observe(sheet)
   }
-  if (plan && select) {
+  if ('plan' in view) {
+    const { plan, select } = view
     for (const { edit, paragraph, start, end } of compiledRanges(plan)) {
       const rects: Rect[] = JSON.parse(doc.getSelectionRects(edit.section, paragraph, start, paragraph, end))
       for (const rect of rects) {

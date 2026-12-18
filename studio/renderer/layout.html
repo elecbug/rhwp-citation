@@ -13,6 +13,7 @@
     <button data-view="split" aria-pressed="false" title="원고를 편집하면서 조판 결과 보기"><i data-icon="split"></i>나란히</button>
     <button data-view="edit" aria-pressed="false" title="rhwp Studio에서 인용 키와 서식 편집"><i data-icon="pencil"></i>원본 편집</button>
   </div>
+  <button id="cit-compact" hidden aria-pressed="true" title="원본의 인용 키를 참고문헌 번호로 짧게 표시합니다. 다시 누르면 키가 펼쳐집니다."><b aria-hidden="true">[1]</b> 키 접기</button>
   <div class="select-wrap"><label>본문<select id="cit-inline"></select></label><label>목록<select id="cit-biblio"><option value="">본문과 동일</option></select></label></div>
   <details id="cit-settings">
     <summary><i data-icon="settings"></i>조판 설정</summary>
@@ -26,6 +27,8 @@
 </nav>
 <div id="cit-note" role="status" class="cit" hidden></div>
 <main id="cit-stage" data-view="preview">
+  <div id="cit-splitter" class="cit-grip" role="separator" tabindex="0" aria-orientation="vertical"
+    aria-label="원본과 미리보기 너비" aria-controls="studio-root cit-preview" title="드래그 또는 ← →로 조절 · 두 번 클릭하면 기본 너비"></div>
   <section id="cit-preview" class="cit" aria-label="조판 미리보기">
     <div id="cit-pages" tabindex="0"></div>
     <footer>
@@ -40,6 +43,8 @@
       <button id="cit-in" aria-label="확대" title="확대">+</button>
     </footer>
   </section>
+  <div id="cit-library-splitter" class="cit-grip" role="separator" tabindex="0" aria-orientation="vertical"
+    aria-label="서지 너비" aria-controls="cit-panel" title="드래그 또는 ← →로 조절 · 두 번 클릭하면 기본 너비"></div>
   <aside id="cit-panel" class="cit">
     <div class="panel-title"><h2>참고문헌</h2><button id="cit-bib"><i data-icon="folder"></i>서지 열기</button></div>
     <div class="bib-file"><b id="cit-file">서지 없음</b><button id="cit-reload" title="서지 다시 읽기" aria-label="서지 다시 읽기"><i data-icon="refresh"></i></button></div>

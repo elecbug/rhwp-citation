@@ -4,14 +4,17 @@ import { compose, type Plan } from './composition.ts'
 import { utf8 } from '../../src/compiler.ts'
 import { charCount, normalizePath } from '../../src/markers.ts'
 import type { Draft, Format, Library } from '../bridge.ts'
-import { appendReferences, insertCitation, jump, markerPath, newManuscript } from './plugin.ts'
+import { appendReferences, insertCitation, jump, markerPath, navigateLabel, newManuscript, setLabels } from './plugin.ts'
+import { citationLabels } from './labels.ts'
 import { connect, sameRevision, type CommandResult, type State } from './transport.ts'
 import { button, describe, editorRoot, get, input, notice, settings, status, toast } from './ui.ts'
 import { display } from './pages.ts'
 import { libraryPanel } from './library.ts'
+import { setupPanes } from './panes.ts'
 
 const files = window.manuscript
 const stage = get('stage')
+const layoutPanes = setupPanes()
 const settingsBox = get('settings') as HTMLDetailsElement
 let current: State | undefined
 let source: { revision: State, bytes: Uint8Array } | undefined
@@ -24,6 +27,36 @@ let ready = false
 let composing = false
 let generation = 0
 let timer: number
+const compact = button('compact')
+let folded = true
+try { folded = localStorage.getItem('citation.foldKeys') !== 'false' } catch { /* Session only. */ }
+compact.setAttribute('aria-pressed', String(folded))
+
+// Keep only the editor's source-to-label map across a failed compilation.
+// A half-typed command must not expand every earlier key in the manuscript.
+// Never reuse output bytes or source offsets from an earlier revision.
+let numbering: {
+  marker: string, name: string, bib: string, referenceKeys: string[], labels: Map<string, string>
+} | undefined
+function updateLabels() {
+  setLabels(folded ? numbering?.labels : undefined)
+}
+
+function showTip(source?: string) {
+  const tip = get('tip')
+  if (source) {
+    const code = document.createElement('code')
+    code.textContent = source
+    tip.replaceChildren(code, ' · 키 접기를 끄면 직접 편집할 수 있습니다.')
+    if (get('panel').hidden) toast(source)
+  } else if (stage.dataset.view === 'preview') {
+    tip.textContent = '쪽의 인용 번호를 누르면 원본에서 해당 키를 찾습니다.'
+  } else {
+    tip.textContent = folded
+      ? '초록색 번호를 누르면 키가 선택됩니다. ＋ 인용으로 바꾸세요. [1+]는 여러 문헌입니다.'
+      : '본문에 커서를 두고 ＋ 인용을 누르세요. 인용 안에서는 현재 키만 바뀝니다.'
+  }
+}
 const books = libraryPanel(key => {
   if (!current?.canNativeSave || busy) return
   if (stage.dataset.view === 'preview') {
@@ -32,38 +65,51 @@ const books = libraryPanel(key => {
     return
   }
   try {
-    insertCitation(key)
+    insertCitation(key, folded)
   } catch (error) {
     toast(describe(error))
   }
 })
 
+let firstView = true
+function fitEditor() {
+  const scroller = editorRoot.querySelector<HTMLElement>('#scroll-container')
+  const atTop = firstView || scroller?.scrollTop === 0
+  window.rhwpStudio.automation.execute('view:zoom-fit-width')
+  // rhwp zooms around the center. Opening the editor from a narrow split
+  // pane can otherwise move the first paragraph above the viewport.
+  if (atTop && scroller) scroller.scrollTop = 0
+  firstView = false
+}
+
 function show(view: string) {
   stage.dataset.view = view
+  compact.hidden = view === 'preview'
+  books.showNumbers(folded && view !== 'preview')
+  layoutPanes()
   editorRoot.inert = view === 'preview'
   for (const item of document.querySelectorAll<HTMLButtonElement>('#cit-views button'))
     item.setAttribute('aria-pressed', String(item.dataset.view === view))
-  get('tip').textContent = view === 'preview'
-    ? '쪽의 인용 번호를 누르면 원본에서 해당 키를 찾습니다.'
-    : '본문에 커서를 두고 ＋ 인용을 누르세요. 인용 안에서는 현재 키만 바뀝니다.'
+  showTip()
   if (view === 'preview') get('pages').focus({ preventScroll: true })
   window.dispatchEvent(new Event('resize'))
-  if (view !== 'preview') window.rhwpStudio.automation.execute('view:zoom-fit-width')
+  if (view !== 'preview') fitEditor()
 }
 function sidebar(visible: boolean) {
   get('panel').hidden = !visible
+  layoutPanes()
   button('toggle').setAttribute('aria-pressed', String(visible))
   window.dispatchEvent(new Event('resize'))
 }
 let lastWidth = 0
 new ResizeObserver(([entry]) => {
   const width = Math.floor(entry.contentRect.width)
-  if (ready && width !== lastWidth && stage.dataset.view !== 'preview')
-    window.rhwpStudio.automation.execute('view:zoom-fit-width')
+  if (ready && width !== lastWidth && stage.dataset.view !== 'preview') fitEditor()
   lastWidth = width
 }).observe(editorRoot)
 function updateActions() {
   const disabled = !ready || busy
+  compact.disabled = disabled || !current?.canNativeSave
   for (const name of ['new', 'demo', 'open', 'reload', 'bib', 'append']) button(name).disabled = disabled
   button('save').disabled = disabled || !current?.canNativeSave
   button('output').disabled = disabled || !current || !result || !sameRevision(current, result.revision)
@@ -76,6 +122,9 @@ function updateActions() {
 }
 function resetDocument(state: State, draft?: Draft) {
   current = state
+  firstView = true
+  numbering = undefined
+  updateLabels()
   example = !!draft?.example
   source = draft ? { revision: state, bytes: draft.bytes } : undefined
   chosen = false
@@ -117,6 +166,7 @@ async function refresh(id: number) {
   }
   let bytes: Uint8Array | undefined
   let file: Library | undefined
+  let bib: string | undefined
   let marker = ''
   try {
     marker = markerPath()
@@ -130,26 +180,41 @@ async function refresh(id: number) {
       throw new Error(help.includes('ENOENT') ? `${marker} 파일을 찾을 수 없습니다. ‘서지 열기’에서 선택하세요.` : help)
     }
     if (id !== generation) return
-    const bib = utf8(file.bytes, file.name)
+    bib = utf8(file.bytes, file.name)
     const plan = await compose({ bytes, bib, name: file.name, ...settings() })
     if (id !== generation) return
-    display(plan.bytes, plan, edit => {
-      if (id !== generation) return
-      show('split')
-      jump(edit, charCount(edit.source))
+    numbering = {
+      marker, name: file.name, bib, referenceKeys: plan.referenceKeys,
+      labels: citationLabels(plan.edits, plan.referenceKeys),
+    }
+    updateLabels()
+    showTip()
+    display(plan.bytes, {
+      plan,
+      select(edit) {
+        if (id !== generation) return
+        show('split')
+        jump(edit, charCount(edit.source))
+        if (folded) showTip(edit.source)
+      },
     })
-    books.show(file, plan)
+    books.show(file, plan.referenceKeys)
     result = { revision: state, plan, bib }
     status(`인용 ${plan.edits.length}곳  ·  참고문헌 ${plan.referenceKeys.length}편`, 'ok')
     notice()
   } catch (error) {
     if (id !== generation) return
-    status('원본 표시 중', 'warn')
     const message = describe(error)
-    notice(message.startsWith('본문에 \\cite{키}가 없습니다.')
-      ? '본문에 커서를 두고 오른쪽 문헌에서 ＋ 인용을 누르세요.' : message)
-    try { display(bytes) } catch (renderError) { notice(describe(renderError)) }
-    try { books.show(file) } catch (bibError) { notice(describe(bibError)) }
+    const empty = message.startsWith('본문에 \\cite{키}가 없습니다.')
+    if (empty || !file || !numbering || numbering.name !== file.name || numbering.marker !== marker || numbering.bib !== bib)
+      numbering = undefined
+    updateLabels()
+    status(numbering ? '임시 번호 표시 중' : '원본 표시 중', 'warn')
+    showTip()
+    notice(empty ? '본문에 커서를 두고 오른쪽 문헌에서 ＋ 인용을 누르세요.'
+      : numbering ? message + '  ·  기존 인용은 직전 번호입니다. 오류를 고치면 조판본이 갱신됩니다.' : message)
+    try { display(bytes, { labels: numbering?.labels }) } catch (renderError) { notice(describe(renderError)) }
+    try { books.show(file, numbering?.referenceKeys) } catch (bibError) { notice(describe(bibError)) }
   } finally {
     if (id === generation) {
       library = file
@@ -325,6 +390,14 @@ button('bib').onclick = () => run(async () => {
 })
 button('reload').onclick = () => schedule()
 button('toggle').onclick = () => sidebar(!!get('panel').hidden)
+compact.onclick = () => {
+  folded = !folded
+  compact.setAttribute('aria-pressed', String(folded))
+  try { localStorage.setItem('citation.foldKeys', String(folded)) } catch { /* Session only. */ }
+  updateLabels()
+  books.showNumbers(folded)
+  showTip()
+}
 button('append').onclick = () => {
   if (!library) return
   try {
@@ -340,6 +413,18 @@ for (const name of ['inline', 'biblio', 'compress', 'font', 'extra']) get(name).
 window.addEventListener('pointerdown', event => {
   if (!settingsBox.contains(event.target as Node)) settingsBox.open = false
 }, true)
+editorRoot.addEventListener('pointerup', event => {
+  if (!folded || event.button || !(event.target as HTMLElement).closest('#scroll-container')) return
+  requestAnimationFrame(() => {
+    if (ready && !busy && !composing && stage.dataset.view !== 'preview') showTip(navigateLabel())
+  })
+})
+editorRoot.addEventListener('keyup', event => {
+  if (folded && ready && !busy && !composing && !event.isComposing &&
+      (['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key) ||
+        event.ctrlKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)))
+    showTip(navigateLabel())
+})
 window.addEventListener('compositionstart', () => { composing = true }, true)
 window.addEventListener('compositionend', () => {
   composing = false
@@ -358,12 +443,27 @@ window.addEventListener('keydown', event => {
       return
     }
   }
+  if (target.closest?.('.cit-grip')) return
   if (event.key === 'Escape' && !event.isComposing) settingsBox.open = false
   if (stage.dataset.view === 'preview' || target.closest?.('.cit')) {
     // Studio also handles keys at document level. Keep preview keystrokes
     // and text entered into our search field out of the manuscript.
     if (target === input('search') || target.closest?.('#cit-books')) return
     event.stopImmediatePropagation()
+    return
+  }
+  if (folded && ready && !busy && !composing && !event.isComposing && !event.ctrlKey && !event.altKey &&
+      !event.metaKey && !target.closest?.('input,select,[role=dialog]')) {
+    const direction = event.key === 'ArrowLeft' || event.key === 'Backspace' ? -1
+      : event.key === 'ArrowRight' || event.key === 'Delete' ? 1 : 0
+    if (!direction) return
+    const remove = event.key === 'Backspace' || event.key === 'Delete'
+    const source = navigateLabel(direction, event.shiftKey, remove)
+    if (source && !remove) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      showTip(event.shiftKey ? source : undefined)
+    }
   }
 }, true)
 get('panel').addEventListener('keydown', e => e.stopPropagation())

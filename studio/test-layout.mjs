@@ -7,6 +7,7 @@ import { HwpDocument } from '@rhwp/core'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { readBody } from '../src/hwp.ts'
 import { core } from './engine.mjs'
+import { checkCitationEditing, checkCitationLayout } from './test-editor.mjs'
 
 // Generate the input with the released core, as an independent HWP producer.
 function fixture(format, fill) {
@@ -219,6 +220,26 @@ function checkSavedColumns(engine) {
     assert.equal(text, readBody(paper)[0].join(''))
   }
   for (const bytes of [hwp, hwpx]) {
+    // A long key straddling the original column break must not move the
+    // picture or erase the continuation at the top of the second column.
+    const cited = new engine.HwpDocument(bytes)
+    try {
+      const source = '\\cite{lee2026' + 'MultiColumnLayout'.repeat(6) + '}'
+      const labels = JSON.stringify({ [source]: '[1]' })
+      cited.replaceText(0, 1, 3, 2, source)
+      cited.setCitationLabels(labels)
+      check(cited)
+      const copy = new engine.HwpDocument(bytes === hwp ? cited.exportHwp() : cited.exportHwpx())
+      try {
+        copy.setCitationLabels(labels)
+        check(copy)
+        assert.ok(readBody(copy)[0][1].includes(source))
+      } finally {
+        copy.free()
+      }
+    } finally {
+      cited.free()
+    }
     const paper = new engine.HwpDocument(bytes)
     try {
       check(paper)
@@ -381,6 +402,8 @@ export async function testLayout({ page, directory, dir, select, click, ready, s
   assert.ok(module.equals(readFileSync(join(core, 'rhwp_bg.wasm'))))
   const engine = await import(pathToFileURL(join(core, 'rhwp.js')).href)
   engine.initSync({ module })
+  checkCitationLayout(engine)
+  await checkCitationEditing(engine, { page, dir, select, click, ready, add, save })
   checkSavedColumns(engine)
   checkTableAndPicture(engine)
 

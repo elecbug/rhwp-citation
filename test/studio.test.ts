@@ -4,8 +4,35 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { bibliographyPath, readFileBytes, referenceName, suggestedName, writeDocument } from '../studio/files.ts'
-import { referencePath } from '../src/markers.ts'
+import { charCount, referencePath, scan } from '../src/markers.ts'
+import { citationLabels, foldedAt } from '../studio/renderer/labels.ts'
 import { connect, sameRevision } from '../studio/renderer/transport.ts'
+
+test('편집용 번호는 서지 순서를 따르고 반복 키, 쪽 번호와 묶음의 원문을 구분한다', () => {
+  const first = '\\cite{lee2026}'
+  const page = '₩cite[14-15]{lee2026}'
+  const group = '￦cite{김2025, lee2026}'
+  const { citations } = scan([[first + page + group + first, '\\references{refs.bib}']])
+  assert.deepEqual([...citationLabels(citations, ['김2025', 'lee2026'])], [
+    [first, '[2]'], [page, '[2]'], [group, '[1+]'],
+  ])
+  assert.deepEqual([...citationLabels(citations, [])], [])
+})
+
+test('접은 인용은 본문 이동과 이모지 뒤에서도 하나씩 선택하고 일반 번호와 이스케이프는 건너뛴다', () => {
+  const a = '\\cite{한글긴키}'
+  const b = '₩cite[3]{lee}'
+  const labels = new Map([[a, '[1]'], [b, '[2]']])
+  const prefix = '추가 😀 [1] \\' + a + ' '
+  const text = prefix + a + b + ' \\cite{작성중}'
+  const start = charCount(prefix)
+  const end = start + charCount(a)
+  assert.deepEqual(foldedAt(text, start + 1, labels), { start, end, source: a })
+  assert.equal(foldedAt(text, end, labels, -1)?.source, a)
+  assert.equal(foldedAt(text, end, labels, 1)?.source, b)
+  for (const offset of [6, start - 3, start, end, charCount(text) - 1])
+    assert.equal(foldedAt(text, offset, labels), undefined)
+})
 
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'rhwp-studio-'))

@@ -2,7 +2,6 @@ import { load, search } from '../../desktop/picker.ts'
 import { utf8 } from '../../src/compiler.ts'
 import { usesNumbering } from '../../src/styles.ts'
 import type { Library } from '../bridge.ts'
-import type { Plan } from './composition.ts'
 import { get, input, settings } from './ui.ts'
 
 export function libraryPanel(insert: (key: string) => void) {
@@ -10,13 +9,14 @@ export function libraryPanel(insert: (key: string) => void) {
   let rows: ReturnType<typeof load> = []
   let order: string[] = []
   let entries: HTMLElement[] = []
+  let editNumbers = false
   function list() {
     const books = get('books')
     books.replaceChildren()
     const indexed = new Map(order.map((id, index) => [id, index + 1]))
     const matches = rows.length ? search(filter.value) : []
     if (!filter.value) matches.sort((a, b) => (indexed.get(rows[a].key) ?? Infinity) - (indexed.get(rows[b].key) ?? Infinity))
-    const numbered = usesNumbering(settings().styles)
+    const numbered = editNumbers || usesNumbering(settings().styles)
     get('count').textContent = filter.value ? `검색 결과 ${matches.length}편` : `인용한 문헌 ${order.length}편  ·  전체 ${rows.length}편`
     entries = []
     for (const index of matches) {
@@ -28,7 +28,8 @@ export function libraryPanel(insert: (key: string) => void) {
       if (n) {
         const badge = document.createElement('span')
         badge.className = 'num'
-        badge.textContent = numbered ? `[${n}]` : '인용'
+        badge.dataset.number = `[${n}]`
+        badge.textContent = numbered ? badge.dataset.number : '인용'
         header.append(badge)
       }
       const id = document.createElement('b')
@@ -67,9 +68,16 @@ export function libraryPanel(insert: (key: string) => void) {
     }
   })
   return {
-    show(file?: Library, plan?: Plan) {
+    showNumbers(enabled: boolean) {
+      if (editNumbers === enabled) return
+      editNumbers = enabled
+      const numbered = enabled || usesNumbering(settings().styles)
+      for (const badge of get('books').querySelectorAll<HTMLElement>('.num'))
+        badge.textContent = numbered ? badge.dataset.number! : '인용'
+    },
+    show(file?: Library, referenceKeys: string[] = []) {
       rows = []
-      order = plan?.referenceKeys ?? []
+      order = referenceKeys
       get('file').textContent = file?.name ?? '서지 없음'
       try {
         if (file) rows = load(utf8(file.bytes, file.name))
